@@ -21,7 +21,7 @@ enum class LogicMode { AND, OR }
 /**
  * How the SELL side of the reversal strategy fires.
  * ONCE_TOUCHING: on the candle where the signal line first reaches the sell zone.
- * WAIT_REVERSAL: only after the line has reversed downward inside the zone (needs a threshold).
+ * WAIT_REVERSAL: only after the line has turned down from a peak in the zone (needs distance and slope).
  */
 enum class SellTrigger { ONCE_TOUCHING, WAIT_REVERSAL }
 
@@ -40,9 +40,13 @@ data class StrategyConfig(
     val sellZoneMin: Double = 80.0,
     val sellZoneMax: Double = 100.0,
     val enableReversal: Boolean = true,
-    val buyReversalThreshold: Double = 0.0,
+    /** BUY: min rise (0-100 points) from the trough, and min average rise per candle since the trough. */
+    val buyMinDistance: Double = 5.0,
+    val buyMinSlope: Double = 1.0,
     val sellTrigger: SellTrigger = SellTrigger.WAIT_REVERSAL,
-    val sellReversalThreshold: Double = 0.0,
+    /** SELL (waiting for reversal): min fall from the peak, and min average fall per candle since the peak. */
+    val sellMinDistance: Double = 5.0,
+    val sellMinSlope: Double = 1.0,
     val enableCrossover: Boolean = true,
     val minCrossoverAngle: Double = 15.0,
     val logicMode: LogicMode = LogicMode.OR
@@ -51,7 +55,7 @@ data class StrategyConfig(
     fun key(): String =
         "$timeframe|${macd.fast}-${macd.slow}-${macd.signal}|$normLookback|" +
             "$buyZoneMin-$buyZoneMax|$sellZoneMin-$sellZoneMax|" +
-            "$enableReversal:$buyReversalThreshold:$sellTrigger:$sellReversalThreshold|$enableCrossover:$minCrossoverAngle|$logicMode"
+            "$enableReversal:$buyMinDistance:$buyMinSlope:$sellTrigger:$sellMinDistance:$sellMinSlope|$enableCrossover:$minCrossoverAngle|$logicMode"
 
     val anyEnabled: Boolean get() = enableReversal || enableCrossover
 
@@ -74,14 +78,20 @@ data class ExecutionConfig(
     /** IDR spent per BUY (both modes). */
     val orderSizeIdr: Long = 1_000_000L,
     /**
-     * Taker only, mutually exclusive with [takerUseSlTp]. A SELL signal is only obeyed when the position's
-     * net P/L (after fees, as shown on the Positions screen) is at least +[takerMinTakeProfitPct] or at
-     * most -[takerMaxStopLossPct]; in between, the SELL signal is ignored and the position is held.
+     * Taker only; each is mutually exclusive with [takerUseSlTp] but can be used alone or together.
+     * Net P/L is after fees, as shown on the Positions screen. They only filter SELL signals:
+     * - [takerUseMinTp]: a SELL signal is ignored while P/L is below +[takerMinTakeProfitPct].
+     * - [takerUseMaxSl]: a SELL signal is ignored while P/L is a loss smaller than [takerMaxStopLossPct];
+     *   profit, or a loss of at least that size, is sold.
+     * - Both: SELL only at >= +min TP or <= -max SL; in between the position is held.
      */
-    val takerUseMinMax: Boolean = false,
+    val takerUseMinTp: Boolean = false,
+    val takerUseMaxSl: Boolean = false,
     val takerMinTakeProfitPct: Double = 3.0,
     val takerMaxStopLossPct: Double = 2.0
-)
+) {
+    val takerUseMinMax: Boolean get() = takerUseMinTp || takerUseMaxSl
+}
 
 object StrategyValidator {
     /** Returns an error message, or null when the values are acceptable. */
@@ -89,7 +99,8 @@ object StrategyValidator {
     fun validate(
         fast: Int?, slow: Int?, signal: Int?, lookback: Int?,
         buyMin: Double?, buyMax: Double?, sellMin: Double?, sellMax: Double?,
-        buyThreshold: Double?, sellThreshold: Double?, sellTrigger: SellTrigger, minAngle: Double?,
+        buyDistance: Double?, buySlope: Double?, sellDistance: Double?, sellSlope: Double?,
+        sellTrigger: SellTrigger, minAngle: Double?,
         enableReversal: Boolean, enableCrossover: Boolean
     ): String? {
         if (fast == null || fast !in 2..99) return "Fast EMA must be a whole number from 2 to 99"
@@ -108,13 +119,12 @@ object StrategyValidator {
             if (buyMin >= buyMax) return "Buy zone: minimum must be lower than maximum"
             if (sellMin >= sellMax) return "Sell zone: minimum must be lower than maximum"
             if (buyMax >= sellMin) return "Buy zone must stay below the sell zone"
-            if (buyThreshold == null || !buyThreshold.isFinite() || buyThreshold < 0.0 || buyThreshold > 100.0) {
-                return "Buy reversal threshold must be from 0 to 100"
-            }
-            if (sellTrigger == SellTrigger.WAIT_REVERSAL &&
-                (sellThreshold == null || !sellThreshold.isFinite() || sellThreshold < 0.0 || sellThreshold > 100.0)
-            ) {
-                return "Sell reversal threshold must be from 0 to 100"
+            fun bad(v: Double?) = v == null || !v.isFinite() || v < 0.0 || v > 100.0
+            if (bad(buyDistance)) return "Buy minimum bounce distance must be from 0 to 100 points"
+            if (bad(buySlope)) return "Buy minimum slope must be from 0 to 100 points per candle"
+            if (sellTrigger == SellTrigger.WAIT_REVERSAL) {
+                if (bad(sellDistance)) return "Sell minimum drop distance must be from 0 to 100 points"
+                if (bad(sellSlope)) return "Sell minimum slope must be from 0 to 100 points per candle"
             }
         }
         if (enableCrossover) {
@@ -141,7 +151,8 @@ object StrategyValidator {
         l1: Int?, l2: Int?, l3: Int?,
         takerUseSlTp: Boolean, takerSl: Double?, takerTp: Double?,
         orderSizeIdr: Long? = 1_000_000L,
-        takerUseMinMax: Boolean = false, takerMinTp: Double? = 3.0, takerMaxSl: Double? = 2.0
+        takerUseMinTp: Boolean = false, takerUseMaxSl: Boolean = false,
+        takerMinTp: Double? = 3.0, takerMaxSl: Double? = 2.0
     ): String? {
         fun badPct(v: Double?, max: Double) = v == null || !v.isFinite() || v <= 0.0 || v > max
         if (orderSizeIdr == null || orderSizeIdr < 50_000L || orderSizeIdr > 1_000_000_000L) {
@@ -154,13 +165,11 @@ object StrategyValidator {
         if (l1 < 1 || l1 >= l2 || l2 >= l3 || l3 >= 100) {
             return "Stop-loss levels must increase and stay below 100 (level 4 is 100 % automatically)"
         }
-        if (takerUseSlTp && takerUseMinMax) {
-            return "Use stop loss and take profit and Minimum TP / Maximum SL cannot be on together"
+        if (takerUseSlTp && (takerUseMinTp || takerUseMaxSl)) {
+            return "Use stop loss and take profit cannot be on together with Minimum take profit or Maximum stop loss"
         }
-        if (takerUseMinMax) {
-            if (badPct(takerMinTp, 1000.0)) return "Minimum take profit must be above 0 %"
-            if (badPct(takerMaxSl, 99.0)) return "Maximum stop loss must be above 0 and below 100 %"
-        }
+        if (takerUseMinTp && badPct(takerMinTp, 1000.0)) return "Minimum take profit must be above 0 %"
+        if (takerUseMaxSl && badPct(takerMaxSl, 99.0)) return "Maximum stop loss must be above 0 and below 100 %"
         if (takerUseSlTp) {
             if (badPct(takerSl, 99.0)) return "Taker stop loss must be above 0 and below 100 %"
             if (badPct(takerTp, 1000.0)) return "Taker take profit must be above 0 %"

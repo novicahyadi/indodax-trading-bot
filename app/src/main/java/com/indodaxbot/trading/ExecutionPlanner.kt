@@ -82,13 +82,17 @@ object ExecutionPlanner {
         return when (ex.mode) {
             ExecutionMode.MARKET_TAKER -> {
                 val pct = cycle.netPnlPct
-                if (ex.takerUseMinMax && pct < ex.takerMinTakeProfitPct && pct > -ex.takerMaxStopLossPct) {
-                    listOf(
-                        Action.Skip(
-                            "SELL signal ignored: net P/L ${"%.2f".format(pct)}% is between " +
-                                "-${ex.takerMaxStopLossPct}% (max stop loss) and +${ex.takerMinTakeProfitPct}% (min take profit)"
-                        )
-                    )
+                // Sell when profit reaches the min TP (or any profit >= 0 if only max SL is on), or when the
+                // loss has reached the max SL (only if that option is on). Otherwise the signal is ignored.
+                val profitFloor = if (ex.takerUseMinTp) ex.takerMinTakeProfitPct else 0.0
+                val lossExit = ex.takerUseMaxSl && pct <= -ex.takerMaxStopLossPct
+                if (ex.takerUseMinMax && pct < profitFloor && !lossExit) {
+                    val why = buildString {
+                        if (ex.takerUseMinTp) append("below +${ex.takerMinTakeProfitPct}% (min take profit)")
+                        else append("a loss smaller than -${ex.takerMaxStopLossPct}% (max stop loss)")
+                        if (ex.takerUseMinTp && ex.takerUseMaxSl) append(" and above -${ex.takerMaxStopLossPct}% (max stop loss)")
+                    }
+                    listOf(Action.Skip("SELL signal ignored: net P/L ${"%.2f".format(pct)}% is $why"))
                 } else {
                     listOf(Action.CancelAllOrders, Action.MarketSellAll("SELL signal"))
                 }

@@ -14,33 +14,54 @@ class StrategyTest {
     private fun pair(m1: Double, s1: Double, m0: Double, s0: Double) =
         listOf(NormPoint(0, m1, s1), NormPoint(1, m0, s0))
 
-    // ---- Reversal ----
-    @Test fun reversal_buyInZone() =
-        assertEquals(SignalType.BUY, DualSignal.reversalAt(sigSeries(10.0, 5.0, 8.0), 2, cfg))
+    // ---- Reversal: bounce distance + slope from the turning point (defaults: 5 points, 1 point/candle)
+    private fun marks(c: StrategyConfig, vararg v: Double) =
+        sigSeries(*v).let { n -> n.indices.map { DualSignal.reversalAt(n, it, c) } }
 
-    @Test fun reversal_noBuyOutsideZone() =
-        assertEquals(SignalType.HOLD, DualSignal.reversalAt(sigSeries(50.0, 45.0, 48.0), 2, cfg))
+    private val H = SignalType.HOLD
+    private val B = SignalType.BUY
+    private val S = SignalType.SELL
 
-    @Test fun reversal_thresholdIsStrict() {
-        val c = cfg.copy(buyReversalThreshold = 3.0)
-        assertEquals(SignalType.HOLD, DualSignal.reversalAt(sigSeries(10.0, 5.0, 8.0), 2, c))
-        assertEquals(SignalType.BUY, DualSignal.reversalAt(sigSeries(10.0, 5.0, 8.1), 2, c))
+    @Test fun reversal_buyFiresOnceDistanceAndSlopeAreReached() =
+        // trough 4 (in zone); at the last point the rise is 6 over 2 candles
+        assertEquals(listOf(H, H, H, H, B), marks(cfg, 12.0, 6.0, 4.0, 7.0, 10.0))
+
+    @Test fun reversal_buyFiresOnlyOncePerLeg() =
+        assertEquals(listOf(H, H, H, H, B, H), marks(cfg, 12.0, 6.0, 4.0, 7.0, 10.0, 14.0))
+
+    @Test fun reversal_noBuyWhenTroughIsOutsideZone() =
+        assertEquals(listOf(H, H, H, H), marks(cfg, 50.0, 40.0, 47.0, 52.0))
+
+    @Test fun reversal_slowDriftIsRejectedBySlope() {
+        val slow = doubleArrayOf(10.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0)
+        assertTrue(marks(cfg.copy(buyMinSlope = 2.0), *slow).all { it == H })
+        // exactly 5 points over 5 candles = 1 point per candle meets the default
+        assertEquals(B, marks(cfg, 10.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0)[6])
+    }
+
+    @Test fun reversal_distanceIsInclusiveAndDelaysTheSignal() {
+        assertEquals(listOf(H, H, H, H, B), marks(cfg.copy(buyMinDistance = 6.0), 12.0, 6.0, 4.0, 7.0, 10.0))
+        assertEquals(listOf(H, H, H, H, H, B), marks(cfg.copy(buyMinDistance = 8.0), 12.0, 6.0, 4.0, 7.0, 10.0, 14.0))
     }
 
     @Test fun reversal_sellInZone() =
-        assertEquals(SignalType.SELL, DualSignal.reversalAt(sigSeries(90.0, 95.0, 92.0), 2, cfg))
+        // peak 96 in the sell zone, then a 6 point fall over 2 candles
+        assertEquals(listOf(H, H, H, S), marks(cfg, 90.0, 96.0, 93.0, 90.0))
 
     @Test fun reversal_stillFallingInZone_isHold() =
-        assertEquals(SignalType.HOLD, DualSignal.reversalAt(sigSeries(30.0, 25.0, 15.0), 2, cfg))
+        assertEquals(listOf(H, H, H), marks(cfg, 30.0, 25.0, 15.0))
 
-    @Test fun reversal_currentValueInZoneIsEnough() {
-        val c = cfg.copy(buyZoneMin = 5.0)
-        // S1 = 3 is below the zone, S0 = 6 is inside it
-        assertEquals(SignalType.BUY, DualSignal.reversalAt(sigSeries(10.0, 3.0, 6.0), 2, c))
+    @Test fun reversal_noBuyOutsideZone() =
+        assertEquals(listOf(H, H, H), marks(cfg, 50.0, 45.0, 48.0))
+
+    @Test fun reversal_needsTwoPoints() =
+        assertEquals(SignalType.HOLD, DualSignal.reversalAt(sigSeries(5.0), 0, cfg.copy(buyMinDistance = 0.0, buyMinSlope = 0.0)))
+
+    @Test fun reversal_zeroLimitsStillNeedARealRise() {
+        val c = cfg.copy(buyMinDistance = 0.0, buyMinSlope = 0.0)
+        assertEquals(SignalType.HOLD, DualSignal.reversalAt(sigSeries(10.0, 4.0, 4.0), 2, c))   // flat is not a bounce
+        assertEquals(SignalType.BUY, DualSignal.reversalAt(sigSeries(10.0, 4.0, 4.1), 2, c))
     }
-
-    @Test fun reversal_needsThreePoints() =
-        assertEquals(SignalType.HOLD, DualSignal.reversalAt(sigSeries(5.0, 8.0), 1, cfg))
 
     // ---- Crossover angle ----
     @Test fun angle_matchesFormula() {
@@ -86,7 +107,7 @@ class StrategyTest {
 
     @Test fun detect_respectsToggles() {
         // A series where reversal says BUY at the last point but there is no crossover.
-        val n = listOf(NormPoint(0, 60.0, 10.0), NormPoint(1, 60.0, 5.0), NormPoint(2, 60.0, 8.0))
+        val n = sigSeries(12.0, 6.0, 4.0, 7.0, 10.0).map { it.copy(macdNorm = 60.0) }
         assertEquals(SignalType.BUY, DualSignal.detect(n, cfg.copy(enableCrossover = false)))
         assertEquals(SignalType.HOLD, DualSignal.detect(n, cfg.copy(enableReversal = false)))
         assertEquals(SignalType.HOLD, DualSignal.detect(n, cfg.copy(logicMode = LogicMode.AND)))
@@ -99,6 +120,8 @@ class StrategyTest {
         assertEquals(0.0, cfg.buyZoneMin, 0.0); assertEquals(20.0, cfg.buyZoneMax, 0.0)
         assertEquals(80.0, cfg.sellZoneMin, 0.0); assertEquals(100.0, cfg.sellZoneMax, 0.0)
         assertEquals(15.0, cfg.minCrossoverAngle, 0.0)
+        assertEquals(5.0, cfg.buyMinDistance, 0.0); assertEquals(1.0, cfg.buyMinSlope, 0.0)
+        assertEquals(5.0, cfg.sellMinDistance, 0.0); assertEquals(1.0, cfg.sellMinSlope, 0.0)
         assertEquals(26 + 9 + 50, cfg.requiredCandles)
         assertEquals(ExecutionMode.MARKET_MAKER, ExecutionConfig().mode)
         assertEquals(false, ExecutionConfig().takerUseSlTp)
@@ -109,22 +132,27 @@ class StrategyTest {
         assertNotEquals(cfg.key(), cfg.copy(sellZoneMin = 75.0).key())
         assertNotEquals(cfg.key(), cfg.copy(logicMode = LogicMode.AND).key())
         assertNotEquals(cfg.key(), cfg.copy(normLookback = 40).key())
+        assertNotEquals(cfg.key(), cfg.copy(buyMinSlope = 2.0).key())
+        assertNotEquals(cfg.key(), cfg.copy(sellMinDistance = 9.0).key())
     }
 
     private fun v(
         fast: Int? = 12, slow: Int? = 26, sig: Int? = 9, lb: Int? = 50,
         bMin: Double? = 0.0, bMax: Double? = 20.0, sMin: Double? = 80.0, sMax: Double? = 100.0,
-        thr: Double? = 0.0, sthr: Double? = 0.0, trig: SellTrigger = SellTrigger.WAIT_REVERSAL,
+        bd: Double? = 5.0, bs: Double? = 1.0, sd: Double? = 5.0, ss: Double? = 1.0,
+        trig: SellTrigger = SellTrigger.WAIT_REVERSAL,
         ang: Double? = 15.0, rev: Boolean = true, cross: Boolean = true
-    ) = StrategyValidator.validate(fast, slow, sig, lb, bMin, bMax, sMin, sMax, thr, sthr, trig, ang, rev, cross)
+    ) = StrategyValidator.validate(fast, slow, sig, lb, bMin, bMax, sMin, sMax, bd, bs, sd, ss, trig, ang, rev, cross)
 
     @Test fun validator_acceptsDefaults() = assertNull(v())
 
-    @Test fun validator_sellThresholdOnlyNeededWhenWaitingForReversal() {
-        assertNotNull(v(sthr = null))                                    // WAIT_REVERSAL needs it
-        assertNotNull(v(sthr = -1.0))
-        assertNull(v(sthr = null, trig = SellTrigger.ONCE_TOUCHING))     // not used, not checked
-        assertNotNull(v(thr = null, trig = SellTrigger.ONCE_TOUCHING))   // buy threshold always needed
+    @Test fun validator_sellValuesOnlyNeededWhenWaitingForReversal() {
+        assertNotNull(v(sd = null))                                      // WAIT_REVERSAL needs them
+        assertNotNull(v(ss = -1.0))
+        assertNull(v(sd = null, ss = null, trig = SellTrigger.ONCE_TOUCHING))   // not used, not checked
+        assertNotNull(v(bd = null, trig = SellTrigger.ONCE_TOUCHING))    // buy values always needed
+        assertNotNull(v(bs = null))
+        assertNotNull(v(bd = 101.0))
     }
 
     // ---- Sell trigger: once touching vs waiting for reversal
@@ -142,13 +170,13 @@ class StrategyTest {
     @Test fun onceTouching_whileWaitingModeStillNeedsReversal() =
         assertEquals(SignalType.HOLD, DualSignal.reversalAt(sigSeries(70.0, 78.0, 82.0), 2, cfg))
 
-    @Test fun sellThreshold_isIndependentFromBuyThreshold() {
-        val c = cfg.copy(buyReversalThreshold = 5.0, sellReversalThreshold = 1.0)
-        assertEquals(SignalType.SELL, DualSignal.reversalAt(sigSeries(90.0, 95.0, 93.5), 2, c))   // drop 1.5 > 1
-        assertEquals(SignalType.HOLD, DualSignal.reversalAt(sigSeries(10.0, 5.0, 8.0), 2, c))     // rise 3 <= 5
-        val c2 = cfg.copy(buyReversalThreshold = 1.0, sellReversalThreshold = 5.0)
-        assertEquals(SignalType.BUY, DualSignal.reversalAt(sigSeries(10.0, 5.0, 8.0), 2, c2))
-        assertEquals(SignalType.HOLD, DualSignal.reversalAt(sigSeries(90.0, 95.0, 93.5), 2, c2))
+    @Test fun sellAndBuyLimits_areIndependent() {
+        val c = cfg.copy(buyMinDistance = 10.0, sellMinDistance = 1.0)
+        assertEquals(listOf(H, H, H, H, H), marks(c, 12.0, 6.0, 4.0, 7.0, 10.0))   // rise 6 < 10
+        assertEquals(listOf(H, H, S), marks(c, 90.0, 96.0, 93.0))                  // fall 3 >= 1
+        val c2 = cfg.copy(buyMinDistance = 1.0, sellMinDistance = 10.0)
+        assertEquals(listOf(H, H, H, B, H), marks(c2, 12.0, 6.0, 4.0, 7.0, 10.0))   // rise 3 >= 1 already at index 3
+        assertEquals(listOf(H, H, H), marks(c2, 90.0, 96.0, 93.0))
     }
 
     @Test fun validator_rejectsBadValues() {
@@ -159,11 +187,11 @@ class StrategyTest {
         assertNotNull(v(bMin = 30.0, bMax = 20.0))
         assertNotNull(v(bMax = 85.0))                // overlaps the sell zone
         assertNotNull(v(sMin = null))
-        assertNotNull(v(thr = -1.0))
+        assertNotNull(v(bd = -1.0))
         assertNotNull(v(ang = 91.0))
         assertNotNull(v(ang = Double.NaN))
         assertNull(v(rev = false, cross = false))        // both OFF is allowed
-        assertNull(v(bMax = 85.0, thr = null, rev = false))   // zones ignored while strategy 1 is OFF
+        assertNull(v(bMax = 85.0, bd = null, rev = false))   // zones ignored while strategy 1 is OFF
         assertNull(v(ang = 91.0, cross = false))              // angle ignored while strategy 2 is OFF
     }
 
@@ -188,21 +216,26 @@ class StrategyTest {
     }
 
     @Test fun markers_followToggles() {
-        val n = listOf(NormPoint(0, 60.0, 10.0), NormPoint(1, 60.0, 5.0), NormPoint(2, 60.0, 8.0))
-        assertEquals(listOf(2 to SignalType.BUY), DualSignal.reversalMarkers(n, cfg))
+        val n = sigSeries(12.0, 6.0, 4.0, 7.0, 10.0).map { it.copy(macdNorm = 60.0) }
+        assertEquals(listOf(4 to SignalType.BUY), DualSignal.reversalMarkers(n, cfg))
         assertTrue(DualSignal.reversalMarkers(n, cfg.copy(enableReversal = false)).isEmpty())
         assertTrue(DualSignal.crossoverMarkers(n, cfg.copy(enableCrossover = false)).isEmpty())
     }
 
     @Test fun minMaxOption_validation() {
-        fun v(use: Boolean, both: Boolean = false, tp: Double? = 3.0, sl: Double? = 2.0) =
-            StrategyValidator.validateExecution(5.0, 5.0, 10.0, 30, 50, 80, both, 5.0, 10.0, 1_000_000L, use, tp, sl)
-        assertNull(v(false))
-        assertNull(v(true))
-        assertNotNull(v(true, both = true))          // cannot be combined with SL/TP
-        assertNotNull(v(true, tp = 0.0))
-        assertNotNull(v(true, sl = null))
-        assertNull(v(false, tp = null, sl = null))   // ignored while OFF
+        fun v(minOn: Boolean, maxOn: Boolean, both: Boolean = false, tp: Double? = 3.0, sl: Double? = 2.0) =
+            StrategyValidator.validateExecution(5.0, 5.0, 10.0, 30, 50, 80, both, 5.0, 10.0, 1_000_000L, minOn, maxOn, tp, sl)
+        assertNull(v(false, false))
+        assertNull(v(true, false))
+        assertNull(v(false, true))
+        assertNull(v(true, true))
+        assertNotNull(v(true, false, both = true))   // cannot be combined with SL/TP
+        assertNotNull(v(false, true, both = true))
+        assertNotNull(v(true, true, tp = 0.0))
+        assertNotNull(v(true, true, sl = null))
+        assertNull(v(false, true, tp = null))        // the unused value is ignored
+        assertNull(v(true, false, sl = null))
+        assertNull(v(false, false, tp = null, sl = null))
     }
 
     @Test fun feeValidation() {

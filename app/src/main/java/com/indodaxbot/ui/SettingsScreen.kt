@@ -256,8 +256,10 @@ private fun StrategyTab(strategyStore: StrategyStore) {
     var buyMin by remember(cfg) { mutableStateOf(fmt(cfg.buyZoneMin)) }
     var buyMax by remember(cfg) { mutableStateOf(fmt(cfg.buyZoneMax)) }
     var enRev by remember(cfg) { mutableStateOf(cfg.enableReversal) }
-    var buyThr by remember(cfg) { mutableStateOf(fmt(cfg.buyReversalThreshold)) }
-    var sellThr by remember(cfg) { mutableStateOf(fmt(cfg.sellReversalThreshold)) }
+    var buyDist by remember(cfg) { mutableStateOf(fmt(cfg.buyMinDistance)) }
+    var buySlope by remember(cfg) { mutableStateOf(fmt(cfg.buyMinSlope)) }
+    var sellDist by remember(cfg) { mutableStateOf(fmt(cfg.sellMinDistance)) }
+    var sellSlope by remember(cfg) { mutableStateOf(fmt(cfg.sellMinSlope)) }
     var sellTrigger by remember(cfg) { mutableStateOf(cfg.sellTrigger) }
     var enCross by remember(cfg) { mutableStateOf(cfg.enableCrossover) }
     var angle by remember(cfg) { mutableStateOf(fmt(cfg.minCrossoverAngle)) }
@@ -332,9 +334,12 @@ private fun StrategyTab(strategyStore: StrategyStore) {
                     )
                 }
                 if (sellTrigger == SellTrigger.WAIT_REVERSAL) {
-                    DecField("Sell reversal threshold", sellThr, { sellThr = it }, Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DecField("Min drop distance", sellDist, { sellDist = it }, Modifier.weight(1f))
+                        DecField("Min slope / candle", sellSlope, { sellSlope = it }, Modifier.weight(1f))
+                    }
                     Text(
-                        "Minimum bounce down of the signal line (0-100 scale) before a SELL.",
+                        "After the line peaks inside the sell zone, SELL fires once it has fallen at least this many points (0-100 scale) from the peak, at an average of at least this many points per candle.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -354,9 +359,12 @@ private fun StrategyTab(strategyStore: StrategyStore) {
                         DecField("Buy max", buyMax, { buyMax = it }, Modifier.weight(1f))
                     }
                 }
-                DecField("Buy reversal threshold", buyThr, { buyThr = it }, Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DecField("Min bounce distance", buyDist, { buyDist = it }, Modifier.weight(1f))
+                    DecField("Min slope / candle", buySlope, { buySlope = it }, Modifier.weight(1f))
+                }
                 Text(
-                    "Minimum bounce up of the signal line (0-100 scale) before a BUY.",
+                    "After the line bottoms out inside the buy zone, BUY fires once it has risen at least this many points (0-100 scale) from the bottom, at an average of at least this many points per candle.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -402,10 +410,13 @@ private fun StrategyTab(strategyStore: StrategyStore) {
                 val bMax = if (enRev) buyMax.toDoubleOrNull() else cfg.buyZoneMax
                 val sMin = if (enRev) sellMin.toDoubleOrNull() else cfg.sellZoneMin
                 val sMax = if (enRev) sellMax.toDoubleOrNull() else cfg.sellZoneMax
-                val bThr = if (enRev) buyThr.toDoubleOrNull() else cfg.buyReversalThreshold
-                val sThr = if (enRev) sellThr.toDoubleOrNull() ?: (if (sellTrigger == SellTrigger.ONCE_TOUCHING) cfg.sellReversalThreshold else null) else cfg.sellReversalThreshold
+                val showSellParams = enRev && sellTrigger == SellTrigger.WAIT_REVERSAL
+                val bDist = if (enRev) buyDist.toDoubleOrNull() else cfg.buyMinDistance
+                val bSlope = if (enRev) buySlope.toDoubleOrNull() else cfg.buyMinSlope
+                val sDist = if (showSellParams) sellDist.toDoubleOrNull() else cfg.sellMinDistance
+                val sSlope = if (showSellParams) sellSlope.toDoubleOrNull() else cfg.sellMinSlope
                 val ang = if (enCross) angle.toDoubleOrNull() else cfg.minCrossoverAngle
-                val err = StrategyValidator.validate(f, sl, sg, lb, bMin, bMax, sMin, sMax, bThr, sThr, sellTrigger, ang, enRev, enCross)
+                val err = StrategyValidator.validate(f, sl, sg, lb, bMin, bMax, sMin, sMax, bDist, bSlope, sDist, sSlope, sellTrigger, ang, enRev, enCross)
                 if (err != null) {
                     indicatorOpen = true   // the error may be about a field inside the collapsed card
                     msg = err
@@ -414,8 +425,8 @@ private fun StrategyTab(strategyStore: StrategyStore) {
                         StrategyConfig(
                             timeframe = tf, macd = MacdParams(f!!, sl!!, sg!!), normLookback = lb!!,
                             buyZoneMin = bMin!!, buyZoneMax = bMax!!, sellZoneMin = sMin!!, sellZoneMax = sMax!!,
-                            enableReversal = enRev, buyReversalThreshold = bThr!!,
-                            sellTrigger = sellTrigger, sellReversalThreshold = sThr ?: cfg.sellReversalThreshold,
+                            enableReversal = enRev, buyMinDistance = bDist!!, buyMinSlope = bSlope!!,
+                            sellTrigger = sellTrigger, sellMinDistance = sDist!!, sellMinSlope = sSlope!!,
                             enableCrossover = enCross, minCrossoverAngle = ang!!, logicMode = logic
                         )
                     )
@@ -442,7 +453,8 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
     var tSl by remember(ex) { mutableStateOf(fmt(ex.takerStopLossPct)) }
     var tTp by remember(ex) { mutableStateOf(fmt(ex.takerTakeProfitPct)) }
     var orderSize by remember(ex) { mutableStateOf(ex.orderSizeIdr.toString()) }
-    var useMinMax by remember(ex) { mutableStateOf(ex.takerUseMinMax) }
+    var useMinTp by remember(ex) { mutableStateOf(ex.takerUseMinTp) }
+    var useMaxSl by remember(ex) { mutableStateOf(ex.takerUseMaxSl) }
     var minTp by remember(ex) { mutableStateOf(fmt(ex.takerMinTakeProfitPct)) }
     var maxSl by remember(ex) { mutableStateOf(fmt(ex.takerMaxStopLossPct)) }
     val fees by strategyStore.fees.collectAsState()
@@ -495,7 +507,7 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
                 Text("Market taker (market orders)", style = MaterialTheme.typography.bodyMedium)
                 SwitchRow("Use stop loss and take profit", useSlTp) {
                     useSlTp = it
-                    if (it) useMinMax = false     // the two options exclude each other
+                    if (it) { useMinTp = false; useMaxSl = false }    // excludes the options below
                 }
                 Text(
                     "OFF: hold until a SELL signal, no stop loss and no take profit.",
@@ -508,20 +520,33 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
                     }
                 }
                 HorizontalDivider()
-                SwitchRow("Minimum take profit and maximum stop loss", useMinMax) {
-                    useMinMax = it
-                    if (it) useSlTp = false       // the two options exclude each other
+                Text("Filter SELL signals (use one or both)", style = MaterialTheme.typography.labelLarge)
+                SwitchRow("Minimum take profit", useMinTp) {
+                    useMinTp = it
+                    if (it) useSlTp = false       // excludes "Use stop loss and take profit"
+                }
+                if (useMinTp) {
+                    DecField("Minimum take profit %", minTp, { minTp = it }, Modifier.fillMaxWidth())
+                    Text(
+                        "A SELL signal is ignored while the net profit is below this. Warning: used alone, a position in loss is held until it reaches this profit.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                SwitchRow("Maximum stop loss", useMaxSl) {
+                    useMaxSl = it
+                    if (it) useSlTp = false       // excludes "Use stop loss and take profit"
+                }
+                if (useMaxSl) {
+                    DecField("Maximum stop loss %", maxSl, { maxSl = it }, Modifier.fillMaxWidth())
+                    Text(
+                        "A SELL signal is ignored while the loss is smaller than this. Profit, or a loss of at least this size, is sold.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 Text(
-                    "Trades still follow the signals. A SELL signal is only obeyed when the position is at least the minimum take profit in profit, or at least the maximum stop loss in loss. In between, the SELL signal is ignored and the position is held. P/L is measured after fees, as on the Positions screen. Cannot be combined with the option above.",
+                    "Trades still follow the signals; these only decide whether a SELL signal is obeyed. P/L is after fees, as on the Positions screen. Cannot be combined with Use stop loss and take profit.",
                     style = MaterialTheme.typography.bodySmall
                 )
-                if (useMinMax) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DecField("Minimum take profit %", minTp, { minTp = it }, Modifier.weight(1f))
-                        DecField("Maximum stop loss %", maxSl, { maxSl = it }, Modifier.weight(1f))
-                    }
-                }
             }
         }
 
@@ -555,14 +580,14 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
                 val ts = tSl.toDoubleOrNull()
                 val tt = tTp.toDoubleOrNull()
                 val size = orderSize.toLongOrNull()
-                val mm = if (useMinMax) minTp.toDoubleOrNull() else ex.takerMinTakeProfitPct
-                val xs = if (useMinMax) maxSl.toDoubleOrNull() else ex.takerMaxStopLossPct
+                val mm = if (useMinTp) minTp.toDoubleOrNull() else ex.takerMinTakeProfitPct
+                val xs = if (useMaxSl) maxSl.toDoubleOrNull() else ex.takerMaxStopLossPct
                 val fmb = fMakerBuy.toDoubleOrNull()
                 val fms = fMakerSell.toDoubleOrNull()
                 val ftb = fTakerBuy.toDoubleOrNull()
                 val fts = fTakerSell.toDoubleOrNull()
                 val err = StrategyValidator.validateExecution(
-                    c, ms, mt, a, b, d, useSlTp, ts, tt, size, useMinMax, mm, xs
+                    c, ms, mt, a, b, d, useSlTp, ts, tt, size, useMinTp, useMaxSl, mm, xs
                 ) ?: StrategyValidator.validateFees(fmb, fms, ftb, fts)
                 if (err != null) {
                     msg = err
@@ -574,7 +599,7 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
                             takerUseSlTp = useSlTp, takerStopLossPct = ts ?: ex.takerStopLossPct,
                             takerTakeProfitPct = tt ?: ex.takerTakeProfitPct,
                             orderSizeIdr = size!!,
-                            takerUseMinMax = useMinMax, takerMinTakeProfitPct = mm!!, takerMaxStopLossPct = xs!!
+                            takerUseMinTp = useMinTp, takerUseMaxSl = useMaxSl, takerMinTakeProfitPct = mm!!, takerMaxStopLossPct = xs!!
                         )
                     )
                     strategyStore.saveFees(

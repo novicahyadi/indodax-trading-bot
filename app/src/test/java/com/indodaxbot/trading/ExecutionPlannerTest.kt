@@ -63,7 +63,9 @@ class ExecutionPlannerTest {
         )
 
     // ---- taker, minimum take profit / maximum stop loss gate on SELL signals
-    private val minMax = taker.copy(takerUseMinMax = true, takerMinTakeProfitPct = 3.0, takerMaxStopLossPct = 2.0)
+    private val minMax = taker.copy(takerUseMinTp = true, takerUseMaxSl = true, takerMinTakeProfitPct = 3.0, takerMaxStopLossPct = 2.0)
+    private val onlyMin = taker.copy(takerUseMinTp = true, takerMinTakeProfitPct = 3.0)
+    private val onlyMax = taker.copy(takerUseMaxSl = true, takerMaxStopLossPct = 2.0)
 
     private fun sellAt(pct: Double, ex: ExecutionConfig) =
         ExecutionPlanner.onSignal(SignalType.SELL, holding().copy(netPnlPct = pct), candle, m, ex)
@@ -86,13 +88,40 @@ class ExecutionPlannerTest {
         assertTrue(sellAt(-5.0, minMax).last() is Action.MarketSellAll)
     }
 
+    // only minimum take profit: sells only from +3 %, a loss is held however big
+    @Test fun onlyMinTp_sellsOnlyAtOrAboveMinimum() {
+        assertTrue(sellAt(2.9, onlyMin).single() is Action.Skip)
+        assertTrue(sellAt(-1.0, onlyMin).single() is Action.Skip)
+        assertTrue(sellAt(-50.0, onlyMin).single() is Action.Skip)
+        assertTrue(sellAt(3.0, onlyMin).last() is Action.MarketSellAll)
+    }
+
+    // only maximum stop loss: any profit sells, small loss is held, loss of 2 % or more sells
+    @Test fun onlyMaxSl_profitSells_smallLossHeld_bigLossSells() {
+        assertTrue(sellAt(0.5, onlyMax).last() is Action.MarketSellAll)
+        assertTrue(sellAt(0.0, onlyMax).last() is Action.MarketSellAll)
+        assertTrue(sellAt(-0.1, onlyMax).single() is Action.Skip)
+        assertTrue(sellAt(-1.9, onlyMax).single() is Action.Skip)
+        assertTrue(sellAt(-2.0, onlyMax).last() is Action.MarketSellAll)
+        assertTrue(sellAt(-7.0, onlyMax).last() is Action.MarketSellAll)
+    }
+
+    @Test fun skipMessage_namesTheActiveLimit() {
+        val msg = { ex: ExecutionConfig -> (sellAt(-1.0, ex).single() as Action.Skip).reason }
+        assertTrue(msg(onlyMin).contains("min take profit"))
+        assertTrue(msg(onlyMax).contains("max stop loss"))
+        assertTrue(msg(minMax).contains("min take profit") && msg(minMax).contains("max stop loss"))
+    }
+
     @Test fun minMax_off_sellFollowsSignalAlways() =
         assertTrue(sellAt(0.5, taker).last() is Action.MarketSellAll)
 
     @Test fun minMax_neverTriggersExitsOnItsOwn() {
-        val c = holding().copy(netPnlPct = 50.0)
-        assertTrue(ExecutionPlanner.onTick(c, market(1_500_000_000), minMax).isEmpty())
-        assertTrue(ExecutionPlanner.onTick(c.copy(netPnlPct = -40.0), market(500_000_000), minMax).isEmpty())
+        for (ex in listOf(minMax, onlyMin, onlyMax)) {
+            val c = holding().copy(netPnlPct = 50.0)
+            assertTrue(ExecutionPlanner.onTick(c, market(1_500_000_000), ex).isEmpty())
+            assertTrue(ExecutionPlanner.onTick(c.copy(netPnlPct = -40.0), market(500_000_000), ex).isEmpty())
+        }
     }
 
     // ---- maker, ticks

@@ -140,3 +140,10 @@ Public API (`https://indodax.com`):
 1. Upload the Phase 2 files, let the workflow run, fix any compile or test errors.
 2. Install the APK, save a read/trade key, tap "Test API connection" and report the result.
 3. Phase 3: MACD engine (EMA, MACD, crossover, duplicate-signal prevention, signal history).
+
+## Reversal by bounce distance + slope, and independent Min TP / Max SL (2026-11-29, NOT yet compiled)
+- Reversal zone strategy no longer uses a one-candle "threshold" (a smoothed signal line bends slowly, so any threshold above ~0 almost never fired). New rule: find the turning point of the current leg (trough for BUY, peak for SELL; it must lie inside the zone). BUY fires on the first candle where the line is at least `buyMinDistance` points above the trough AND the average rise since the trough is at least `buyMinSlope` points per candle. SELL (waiting for reversal) mirrors it with `sellMinDistance` / `sellMinSlope`. One signal per leg. Defaults 5 points and 1 point/candle. "Once touching" is unchanged.
+- Old saved `*_reversal_threshold` values are ignored (different meaning); new keys are used with the defaults.
+- Execution (taker): "Minimum take profit" and "Maximum stop loss" are now two separate switches (either one or both); each is still exclusive with "Use stop loss and take profit". Only min TP = SELL obeyed only at net P/L >= min TP (a losing position is held until it gets there). Only max SL = profit sells, a loss smaller than max SL is held, a loss >= max SL sells. Both = previous behaviour. Old single saved switch is read as "both on".
+- Tests: reversal bounce tests (values cross-checked with an independent Python port), planner tests for min-only / max-only / both, validator tests. First BUY/SELL on the sine-wave test now at candles 96 / 121.
+- Not verified: how often the defaults (5 points, 1 point/candle) signal on real BTC/IDR candles; tune in Settings or after paper runs.

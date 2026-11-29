@@ -31,8 +31,8 @@ class SignalEvaluatorTest {
 
     @Test
     fun firstMarkers_matchIndependentPythonCalculation() {
-        assertEquals(94, firstIndex(SignalType.BUY))
-        assertEquals(118, firstIndex(SignalType.SELL))
+        assertEquals(96, firstIndex(SignalType.BUY))
+        assertEquals(121, firstIndex(SignalType.SELL))
     }
 
     @Test

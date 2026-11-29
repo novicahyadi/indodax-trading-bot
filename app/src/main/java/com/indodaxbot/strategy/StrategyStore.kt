@@ -43,8 +43,10 @@ class StrategyStore(context: Context) {
             .putInt(K_LOOKBACK, c.normLookback)
             .putString(K_BUY_MIN, c.buyZoneMin.toString()).putString(K_BUY_MAX, c.buyZoneMax.toString())
             .putString(K_SELL_MIN, c.sellZoneMin.toString()).putString(K_SELL_MAX, c.sellZoneMax.toString())
-            .putBoolean(K_EN_REV, c.enableReversal).putString(K_BUY_THR, c.buyReversalThreshold.toString())
-            .putString(K_SELL_TRIGGER, c.sellTrigger.name).putString(K_SELL_THR, c.sellReversalThreshold.toString())
+            .putBoolean(K_EN_REV, c.enableReversal)
+            .putString(K_BUY_DIST, c.buyMinDistance.toString()).putString(K_BUY_SLOPE, c.buyMinSlope.toString())
+            .putString(K_SELL_TRIGGER, c.sellTrigger.name)
+            .putString(K_SELL_DIST, c.sellMinDistance.toString()).putString(K_SELL_SLOPE, c.sellMinSlope.toString())
             .putBoolean(K_EN_CROSS, c.enableCrossover).putString(K_ANGLE, c.minCrossoverAngle.toString())
             .putString(K_LOGIC, c.logicMode.name)
             .apply()
@@ -62,7 +64,7 @@ class StrategyStore(context: Context) {
             .putString(K_T_SL, e.takerStopLossPct.toString())
             .putString(K_T_TP, e.takerTakeProfitPct.toString())
             .putLong(K_ORDER, e.orderSizeIdr)
-            .putBoolean(K_T_MM, e.takerUseMinMax)
+            .putBoolean(K_T_MINTP_ON, e.takerUseMinTp).putBoolean(K_T_MAXSL_ON, e.takerUseMaxSl)
             .putString(K_T_MINTP, e.takerMinTakeProfitPct.toString())
             .putString(K_T_MAXSL, e.takerMaxStopLossPct.toString())
             .apply()
@@ -91,14 +93,16 @@ class StrategyStore(context: Context) {
             buyZoneMin = dbl(K_BUY_MIN, d.buyZoneMin), buyZoneMax = dbl(K_BUY_MAX, d.buyZoneMax),
             sellZoneMin = dbl(K_SELL_MIN, d.sellZoneMin), sellZoneMax = dbl(K_SELL_MAX, d.sellZoneMax),
             enableReversal = prefs.getBoolean(K_EN_REV, d.enableReversal),
-            // The old single threshold (reversal_threshold) becomes the default for both sides.
-            buyReversalThreshold = dbl(K_BUY_THR, dbl(K_REV_THR, d.buyReversalThreshold)),
+            // Old "reversal threshold" keys had a different meaning (one-candle rise) and are not reused.
+            buyMinDistance = dbl(K_BUY_DIST, d.buyMinDistance),
+            buyMinSlope = dbl(K_BUY_SLOPE, d.buyMinSlope),
             sellTrigger = try {
                 SellTrigger.valueOf(prefs.getString(K_SELL_TRIGGER, null) ?: d.sellTrigger.name)
             } catch (e: IllegalArgumentException) {
                 d.sellTrigger
             },
-            sellReversalThreshold = dbl(K_SELL_THR, dbl(K_REV_THR, d.sellReversalThreshold)),
+            sellMinDistance = dbl(K_SELL_DIST, d.sellMinDistance),
+            sellMinSlope = dbl(K_SELL_SLOPE, d.sellMinSlope),
             enableCrossover = prefs.getBoolean(K_EN_CROSS, d.enableCrossover),
             minCrossoverAngle = dbl(K_ANGLE, d.minCrossoverAngle),
             logicMode = logic
@@ -107,7 +111,7 @@ class StrategyStore(context: Context) {
         val err = StrategyValidator.validate(
             loaded.macd.fast, loaded.macd.slow, loaded.macd.signal, loaded.normLookback,
             loaded.buyZoneMin, loaded.buyZoneMax, loaded.sellZoneMin, loaded.sellZoneMax,
-            loaded.buyReversalThreshold, loaded.sellReversalThreshold, loaded.sellTrigger, loaded.minCrossoverAngle, loaded.enableReversal, loaded.enableCrossover
+            loaded.buyMinDistance, loaded.buyMinSlope, loaded.sellMinDistance, loaded.sellMinSlope, loaded.sellTrigger, loaded.minCrossoverAngle, loaded.enableReversal, loaded.enableCrossover
         )
         return if (err == null) loaded else d.copy(timeframe = loaded.timeframe)
     }
@@ -131,7 +135,9 @@ class StrategyStore(context: Context) {
             takerStopLossPct = dbl(K_T_SL, d.takerStopLossPct),
             takerTakeProfitPct = dbl(K_T_TP, d.takerTakeProfitPct),
             orderSizeIdr = prefs.getLong(K_ORDER, d.orderSizeIdr),
-            takerUseMinMax = prefs.getBoolean(K_T_MM, d.takerUseMinMax),
+            // The earlier single switch (taker_use_min_tp_max_sl) meant both on.
+            takerUseMinTp = prefs.getBoolean(K_T_MINTP_ON, prefs.getBoolean(K_T_MM, false)),
+            takerUseMaxSl = prefs.getBoolean(K_T_MAXSL_ON, prefs.getBoolean(K_T_MM, false)),
             takerMinTakeProfitPct = dbl(K_T_MINTP, d.takerMinTakeProfitPct),
             takerMaxStopLossPct = dbl(K_T_MAXSL, d.takerMaxStopLossPct)
         )
@@ -139,7 +145,7 @@ class StrategyStore(context: Context) {
             loaded.makerChaseCancelPct, loaded.makerStopLossPct, loaded.makerTakeProfitPct,
             loaded.slLevel1, loaded.slLevel2, loaded.slLevel3,
             loaded.takerUseSlTp, loaded.takerStopLossPct, loaded.takerTakeProfitPct, loaded.orderSizeIdr,
-            loaded.takerUseMinMax, loaded.takerMinTakeProfitPct, loaded.takerMaxStopLossPct
+            loaded.takerUseMinTp, loaded.takerUseMaxSl, loaded.takerMinTakeProfitPct, loaded.takerMaxStopLossPct
         )
         return if (err == null) loaded else d
     }
@@ -155,9 +161,10 @@ class StrategyStore(context: Context) {
         const val K_SELL_MIN = "sell_zone_min"
         const val K_SELL_MAX = "sell_zone_max"
         const val K_EN_REV = "enable_reversal_signal"
-        const val K_REV_THR = "reversal_threshold"   // legacy single threshold, only read as a fallback
-        const val K_BUY_THR = "buy_reversal_threshold"
-        const val K_SELL_THR = "sell_reversal_threshold"
+        const val K_BUY_DIST = "buy_bounce_distance"
+        const val K_BUY_SLOPE = "buy_bounce_slope"
+        const val K_SELL_DIST = "sell_drop_distance"
+        const val K_SELL_SLOPE = "sell_drop_slope"
         const val K_SELL_TRIGGER = "sell_trigger_mode"
         const val K_EN_CROSS = "enable_crossover_signal"
         const val K_ANGLE = "min_crossover_angle"
@@ -173,7 +180,9 @@ class StrategyStore(context: Context) {
         const val K_T_SL = "taker_stop_loss_pct"
         const val K_T_TP = "taker_take_profit_pct"
         const val K_ORDER = "order_size_idr"
-        const val K_T_MM = "taker_use_min_tp_max_sl"
+        const val K_T_MM = "taker_use_min_tp_max_sl"   // legacy: one switch for both
+        const val K_T_MINTP_ON = "taker_use_min_tp"
+        const val K_T_MAXSL_ON = "taker_use_max_sl"
         const val K_T_MINTP = "taker_min_take_profit_pct"
         const val K_T_MAXSL = "taker_max_stop_loss_pct"
         const val K_F_MB = "fee_maker_buy_bps"

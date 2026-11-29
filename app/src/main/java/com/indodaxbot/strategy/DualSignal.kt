@@ -8,26 +8,66 @@ data class CrossResult(val type: SignalType, val angleDeg: Double)
 /** Strategy 1 (reversal zone) and strategy 2 (crossover angle) on the normalized 0-100 series. */
 object DualSignal {
 
-    /** S0 = point i, S1 = i-1, S2 = i-2 (signal_norm). */
+    /**
+     * Strategy 1 at point [i] on the signal line (0-100 scale).
+     *
+     * BUY (bounce up): find the turning point (trough) of the current rising leg. The trough must lie in
+     * the BUY zone. The signal fires on the first candle where the line has risen at least
+     * `buyMinDistance` points above the trough AND the average rise since the trough is at least
+     * `buyMinSlope` points per candle. It fires once per leg.
+     *
+     * SELL (WAIT_REVERSAL) is the mirror image: peak in the SELL zone, then a fall of at least
+     * `sellMinDistance` points at an average of at least `sellMinSlope` points per candle.
+     * SELL (ONCE_TOUCHING) fires on the candle where the line first reaches the sell zone.
+     */
     fun reversalAt(n: List<NormPoint>, i: Int, cfg: StrategyConfig): SignalType {
-        if (i < 2 || i >= n.size) return SignalType.HOLD
-        val s2 = n[i - 2].signalNorm
-        val s1 = n[i - 1].signalNorm
-        val s0 = n[i].signalNorm
-        fun inBuy(v: Double) = v >= cfg.buyZoneMin && v <= cfg.buyZoneMax
-        fun inSell(v: Double) = v >= cfg.sellZoneMin && v <= cfg.sellZoneMax
-        val buy = (inBuy(s1) || inBuy(s0)) && s1 <= s2 && (s0 - s1) > cfg.buyReversalThreshold
+        if (i < 1 || i >= n.size) return SignalType.HOLD
+        val buy = bounceAt(
+            n, i, up = true, zoneMin = cfg.buyZoneMin, zoneMax = cfg.buyZoneMax,
+            minDistance = cfg.buyMinDistance, minSlope = cfg.buyMinSlope
+        )
         val sell = when (cfg.sellTrigger) {
             // Fires once, on the candle where the line first reaches the sell zone from below.
-            SellTrigger.ONCE_TOUCHING -> s1 < cfg.sellZoneMin && s0 >= cfg.sellZoneMin
-            SellTrigger.WAIT_REVERSAL ->
-                (inSell(s1) || inSell(s0)) && s1 >= s2 && (s1 - s0) > cfg.sellReversalThreshold
+            SellTrigger.ONCE_TOUCHING -> n[i - 1].signalNorm < cfg.sellZoneMin && n[i].signalNorm >= cfg.sellZoneMin
+            SellTrigger.WAIT_REVERSAL -> bounceAt(
+                n, i, up = false, zoneMin = cfg.sellZoneMin, zoneMax = cfg.sellZoneMax,
+                minDistance = cfg.sellMinDistance, minSlope = cfg.sellMinSlope
+            )
         }
         return when {
             buy && !sell -> SignalType.BUY
             sell && !buy -> SignalType.SELL
             else -> SignalType.HOLD
         }
+    }
+
+    /** Start of the current leg: walks back while the line keeps rising (up) or falling (!up). */
+    private fun turningIndex(n: List<NormPoint>, i: Int, up: Boolean): Int {
+        var j = i
+        while (j > 0) {
+            val prev = n[j - 1].signalNorm
+            val cur = n[j].signalNorm
+            if (if (up) prev <= cur else prev >= cur) j-- else break
+        }
+        return j
+    }
+
+    private const val EPS = 1e-9
+
+    private fun bounceAt(
+        n: List<NormPoint>, i: Int, up: Boolean,
+        zoneMin: Double, zoneMax: Double, minDistance: Double, minSlope: Double
+    ): Boolean {
+        val t = turningIndex(n, i, up)
+        if (t >= i) return false
+        val turn = n[t].signalNorm
+        if (turn < zoneMin || turn > zoneMax) return false
+        // The first candle of this leg that satisfies both conditions is the one that fires (once per leg).
+        for (j in t + 1..i) {
+            val d = if (up) n[j].signalNorm - turn else turn - n[j].signalNorm
+            if (d > 0.0 && d + EPS >= minDistance && d / (j - t) + EPS >= minSlope) return j == i
+        }
+        return false
     }
 
     fun angleDeg(m0: Double, m1: Double, s0: Double, s1: Double): Double =
