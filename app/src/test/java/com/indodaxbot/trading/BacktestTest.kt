@@ -30,7 +30,8 @@ class BacktestTest {
         val t = r.trades.first()
         assertEquals(t0 + 96 * tf, t.entryTimeSec)           // entry time is the first fill candle
         assertEquals(t0 + 121 * tf, t.exitTimeSec)
-        assertTrue(abs(t.entryPrice - Math.round(price(96))) <= 2)
+        // The average entry price is derived from whole-rupiah cost over ~100k sats, so it can differ from the fill price by a few hundred rupiah.
+        assertTrue(abs(t.entryPrice - Math.round(price(96))) <= 1_000)
         assertEquals(Math.round(price(121)), t.exitPrice)
         assertEquals("SELL signal", t.reason)
         assertTrue(t.pnlIdr > 0)                                   // bought low in the wave, sold high
