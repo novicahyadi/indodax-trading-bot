@@ -53,7 +53,7 @@ object SignalEvaluator {
         if (hasGap(closed, tfSeconds, GAP_CHECK_CANDLES)) {
             return Evaluation(EvalStatus.MISSING_CANDLES, note = "Missing candles in recent data")
         }
-        val points = Macd.compute(closed, cfg.macd)
+        val points = Macd.compute(closed, cfg.macd, cfg.macdPrice)
         val norm = Normalizer.normalize(points, cfg.normLookback)
         if (norm.size < 3) {
             return Evaluation(EvalStatus.WARMING_UP, note = "WARMING_UP: not enough indicator points")

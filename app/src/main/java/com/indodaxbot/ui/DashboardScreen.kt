@@ -92,8 +92,8 @@ fun DashboardScreen(container: AppContainer) {
     }
 
     // Load on open, then right after every candle close of the chosen timeframe (same rhythm as the signal card).
-    LaunchedEffect(strategy.timeframe) {
-        val tfSec = Candles.timeframeSeconds(strategy.timeframe) ?: 900L
+    LaunchedEffect(strategy.fastestShownTimeframe) {
+        val tfSec = Candles.timeframeSeconds(strategy.fastestShownTimeframe) ?: 900L
         while (true) {
             load()
             delay(Candles.msUntilNextClose(tfSec, System.currentTimeMillis(), PRICE_GRACE_MS))
@@ -117,6 +117,7 @@ fun DashboardScreen(container: AppContainer) {
             BotCard(container)
             PortfolioCard(container, state.snapshot?.ticker?.buy?.let { Money.idr(it) })
             SignalsSection(signalService, strategyStore, signalTick)
+            if (strategy.rsiShow) RsiSection(container.client, strategyStore, signalTick)
 
             val footer = buildString {
                 if (state.updatedAtMs > 0) {
@@ -124,7 +125,7 @@ fun DashboardScreen(container: AppContainer) {
                     append(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(state.updatedAtMs)))
                     append("  ·  ")
                 }
-                append("Pull down to refresh. Auto-refresh at every ${Timeframes.label(strategy.timeframe)} candle close.")
+                append("Pull down to refresh. Auto-refresh at every ${Timeframes.label(strategy.fastestShownTimeframe)} candle close.")
             }
             Text(footer, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             state.error?.let {

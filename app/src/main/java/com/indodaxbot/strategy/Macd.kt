@@ -45,10 +45,12 @@ object Ema {
 
 object Macd {
     /** MACD points (one per candle once all three EMAs are defined), oldest first. */
-    fun compute(candles: List<Candle>, p: MacdParams = MacdParams()): List<MacdPoint> {
+    fun compute(
+        candles: List<Candle>, p: MacdParams = MacdParams(), price: AppliedPrice = AppliedPrice.CLOSE
+    ): List<MacdPoint> {
         val n = candles.size
         if (n < p.minCandles) return emptyList()
-        val closes = DoubleArray(n) { candles[it].close }
+        val closes = DoubleArray(n) { price.of(candles[it]) }
         val fast = Ema.series(closes, p.fast)
         val slow = Ema.series(closes, p.slow)
         val offset = p.slow - 1

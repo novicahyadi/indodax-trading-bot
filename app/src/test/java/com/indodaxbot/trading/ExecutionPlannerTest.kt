@@ -175,10 +175,22 @@ class ExecutionPlannerTest {
         assertTrue(ExecutionPlanner.onTick(holding(), market(500_000_000), taker).isEmpty())
 
     @Test fun taker_slTpOn_triggersBothWays() {
-        val t = taker.copy(takerUseSlTp = true)
+        val t = taker.copy(takerUseSl = true, takerUseTp = true)
         assertEquals(listOf<Action>(Action.MarketSellAll("STOP_LOSS")), ExecutionPlanner.onTick(holding(), market(940_000_000), t))
         assertEquals(listOf<Action>(Action.MarketSellAll("TAKE_PROFIT")), ExecutionPlanner.onTick(holding(), market(1_100_000_000), t))
         assertTrue(ExecutionPlanner.onTick(holding(), market(1_000_000_000), t).isEmpty())
+    }
+
+    @Test fun taker_onlyStopLoss_neverTakesProfit() {
+        val t = taker.copy(takerUseSl = true)
+        assertEquals(listOf<Action>(Action.MarketSellAll("STOP_LOSS")), ExecutionPlanner.onTick(holding(), market(940_000_000), t))
+        assertTrue(ExecutionPlanner.onTick(holding(), market(2_000_000_000), t).isEmpty())
+    }
+
+    @Test fun taker_onlyTakeProfit_neverStopsOut() {
+        val t = taker.copy(takerUseTp = true)
+        assertEquals(listOf<Action>(Action.MarketSellAll("TAKE_PROFIT")), ExecutionPlanner.onTick(holding(), market(1_100_000_000), t))
+        assertTrue(ExecutionPlanner.onTick(holding(), market(100_000_000), t).isEmpty())
     }
 
     @Test fun noPosition_noTickActions() =

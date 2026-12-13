@@ -136,7 +136,9 @@ fun SignalsSection(service: SignalService, store: StrategyStore, refreshTick: In
                 }
             }
 
-            if (s != null && eval != null && eval.norm.isNotEmpty()) {
+            if (!config.macdShow) {
+                // Chart hidden by the Dashboard switch in Settings > Strategy; the signal is unaffected.
+            } else if (s != null && eval != null && eval.norm.isNotEmpty()) {
                 MacdChart(s.chartCandles, eval.norm, config, Modifier.fillMaxWidth())
             } else if (eval == null) {
                 Text("Loading chart…", style = MaterialTheme.typography.bodySmall)
@@ -145,7 +147,7 @@ fun SignalsSection(service: SignalService, store: StrategyStore, refreshTick: In
             HorizontalDivider()
 
             Text(
-                "MACD ${config.macd.fast}, ${config.macd.slow}, ${config.macd.signal}  ·  lookback ${config.normLookback}" +
+                "MACD ${config.macd.fast}, ${config.macd.slow}, ${config.macd.signal}  ·  ${config.macdPrice.name.lowercase()}  ·  lookback ${config.normLookback}" +
                     if (config.enableReversal && config.enableCrossover) "  ·  logic ${config.logicMode.name}" else "",
                 style = MaterialTheme.typography.bodySmall
             )

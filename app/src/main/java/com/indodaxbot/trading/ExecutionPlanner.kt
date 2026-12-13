@@ -127,22 +127,28 @@ object ExecutionPlanner {
             }
             ExecutionMode.MARKET_TAKER ->
                 if (ex.takerUseSlTp && cycle.heldSats > 0) {
-                    exitChecks(cycle, m, ex.takerTakeProfitPct, ex.takerStopLossPct, true)
+                    exitChecks(
+                        cycle, m,
+                        if (ex.takerUseTp) ex.takerTakeProfitPct else null,
+                        if (ex.takerUseSl) ex.takerStopLossPct else null,
+                        true
+                    )
                 } else emptyList()
         }
     }
 
-    private fun exitChecks(c: CycleView, m: Market, tpPct: Double, slPct: Double, slArmed: Boolean): List<Action> {
+    /** A null percentage means that exit is switched off. */
+    private fun exitChecks(c: CycleView, m: Market, tpPct: Double?, slPct: Double?, slArmed: Boolean): List<Action> {
         val avg = c.avgEntryPrice.toDouble()
         val bid = m.bid.toDouble()
         if (avg <= 0.0 || bid <= 0.0) return emptyList()
         val cancelBuy: (String) -> List<Action> = { r ->
             if (c.buyOrderId != null) listOf(Action.CancelBuyOrder(r)) else emptyList()
         }
-        if (bid >= avg * (1 + tpPct / 100.0) - EPS) {
+        if (tpPct != null && bid >= avg * (1 + tpPct / 100.0) - EPS) {
             return cancelBuy("take profit") + Action.MarketSellAll("TAKE_PROFIT")
         }
-        if (slArmed && bid <= avg * (1 - slPct / 100.0) + EPS) {
+        if (slPct != null && slArmed && bid <= avg * (1 - slPct / 100.0) + EPS) {
             return cancelBuy("stop loss") + Action.MarketSellAll("STOP_LOSS")
         }
         return emptyList()

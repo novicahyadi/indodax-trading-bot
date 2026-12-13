@@ -199,7 +199,7 @@ class StrategyTest {
         chase: Double? = 5.0, sl: Double? = 5.0, tp: Double? = 10.0,
         l1: Int? = 30, l2: Int? = 50, l3: Int? = 80,
         use: Boolean = false, tsl: Double? = 5.0, ttp: Double? = 10.0
-    ) = StrategyValidator.validateExecution(chase, sl, tp, l1, l2, l3, use, tsl, ttp)
+    ) = StrategyValidator.validateExecution(chase, sl, tp, l1, l2, l3, use, use, tsl, ttp)
 
     @Test fun executionValidator() {
         assertNull(ve())
@@ -211,8 +211,8 @@ class StrategyTest {
         assertNull(ve(use = false, tsl = null, ttp = null))     // taker values ignored while OFF
         assertNotNull(ve(use = true, tsl = null))
         assertNotNull(ve(use = true, ttp = 0.0))
-        assertNotNull(StrategyValidator.validateExecution(5.0, 5.0, 10.0, 30, 50, 80, false, 5.0, 10.0, 10_000L))
-        assertNotNull(StrategyValidator.validateExecution(5.0, 5.0, 10.0, 30, 50, 80, false, 5.0, 10.0, null))
+        assertNotNull(StrategyValidator.validateExecution(5.0, 5.0, 10.0, 30, 50, 80, false, false, 5.0, 10.0, 10_000L))
+        assertNotNull(StrategyValidator.validateExecution(5.0, 5.0, 10.0, 30, 50, 80, false, false, 5.0, 10.0, null))
     }
 
     @Test fun markers_followToggles() {
@@ -222,9 +222,23 @@ class StrategyTest {
         assertTrue(DualSignal.crossoverMarkers(n, cfg.copy(enableCrossover = false)).isEmpty())
     }
 
+    @Test fun slAndTp_areIndependentSwitches() {
+        fun v(sl: Boolean, tp: Boolean, slPct: Double? = 5.0, tpPct: Double? = 10.0) =
+            StrategyValidator.validateExecution(5.0, 5.0, 10.0, 30, 50, 80, sl, tp, slPct, tpPct)
+        assertNull(v(true, false, tpPct = null))         // only stop loss: take profit value ignored
+        assertNull(v(false, true, slPct = null))         // only take profit: stop loss value ignored
+        assertNull(v(true, true))
+        assertNotNull(v(true, false, slPct = 0.0))
+        assertNotNull(v(false, true, tpPct = null))
+        assertNotNull(v(true, true, slPct = 100.0))
+        val c = ExecutionConfig(takerUseSl = true)
+        assertEquals(true, c.takerUseSlTp)
+        assertEquals(false, ExecutionConfig().takerUseSlTp)
+    }
+
     @Test fun minMaxOption_validation() {
         fun v(minOn: Boolean, maxOn: Boolean, both: Boolean = false, tp: Double? = 3.0, sl: Double? = 2.0) =
-            StrategyValidator.validateExecution(5.0, 5.0, 10.0, 30, 50, 80, both, 5.0, 10.0, 1_000_000L, minOn, maxOn, tp, sl)
+            StrategyValidator.validateExecution(5.0, 5.0, 10.0, 30, 50, 80, both, both, 5.0, 10.0, 1_000_000L, minOn, maxOn, tp, sl)
         assertNull(v(false, false))
         assertNull(v(true, false))
         assertNull(v(false, true))

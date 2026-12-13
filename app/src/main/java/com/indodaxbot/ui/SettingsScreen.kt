@@ -216,6 +216,24 @@ private fun ApiTab(store: CredentialStore, client: IndodaxClient) {
     }
 }
 
+@Composable
+private fun PriceChips(selected: com.indodaxbot.strategy.AppliedPrice, onSelect: (com.indodaxbot.strategy.AppliedPrice) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.indodaxbot.strategy.AppliedPrice.entries.forEach { p ->
+            FilterChip(selected = selected == p, onClick = { onSelect(p) }, label = { Text(p.label) })
+        }
+    }
+}
+
+@Composable
+private fun TimeframeChips(selected: String, onSelect: (String) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Timeframes.all.forEach { t ->
+            FilterChip(selected = selected == t, onClick = { onSelect(t) }, label = { Text(Timeframes.label(t)) })
+        }
+    }
+}
+
 private val SellTint = Color(0xFF8E24AA)
 private val BuyTint = Color(0xFF00897B)
 
@@ -261,6 +279,12 @@ private fun NoteBox(container: Color, text: String) {
 private fun StrategyTab(strategyStore: StrategyStore) {
     val cfg by strategyStore.config.collectAsState()
     var tf by remember(cfg) { mutableStateOf(cfg.timeframe) }
+    var macdPrice by remember(cfg) { mutableStateOf(cfg.macdPrice) }
+    var macdShow by remember(cfg) { mutableStateOf(cfg.macdShow) }
+    var rsiPeriod by remember(cfg) { mutableStateOf(cfg.rsiPeriod.toString()) }
+    var rsiPrice by remember(cfg) { mutableStateOf(cfg.rsiPrice) }
+    var rsiTf by remember(cfg) { mutableStateOf(cfg.rsiTimeframe) }
+    var rsiShow by remember(cfg) { mutableStateOf(cfg.rsiShow) }
     var fast by remember(cfg) { mutableStateOf(cfg.macd.fast.toString()) }
     var slow by remember(cfg) { mutableStateOf(cfg.macd.slow.toString()) }
     var sig by remember(cfg) { mutableStateOf(cfg.macd.signal.toString()) }
@@ -278,19 +302,10 @@ private fun StrategyTab(strategyStore: StrategyStore) {
     var enCross by remember(cfg) { mutableStateOf(cfg.enableCrossover) }
     var angle by remember(cfg) { mutableStateOf(fmt(cfg.minCrossoverAngle)) }
     var logic by remember(cfg) { mutableStateOf(cfg.logicMode) }
-    var indicatorOpen by remember { mutableStateOf(false) }
+    var indicatorOpen by remember { mutableStateOf(true) }
     var msg by remember { mutableStateOf("") }
 
     TabColumn {
-        SectionCard {
-            Text("Timeframe", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Timeframes.all.forEach { t ->
-                    FilterChip(selected = tf == t, onClick = { tf = t }, label = { Text(Timeframes.label(t)) })
-                }
-            }
-        }
-
         SectionCard {
             Row(
                 Modifier.fillMaxWidth().clickable { indicatorOpen = !indicatorOpen },
@@ -299,7 +314,7 @@ private fun StrategyTab(strategyStore: StrategyStore) {
                 Column(Modifier.weight(1f)) {
                     Text("Indicator Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        "Customized MACD with normalization to 0-100",
+                        "Each indicator has its own price, timeframe and Dashboard switch",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -308,6 +323,7 @@ private fun StrategyTab(strategyStore: StrategyStore) {
             }
             if (indicatorOpen) {
                 HorizontalDivider()
+                Text("1. Customized MACD with Normalization", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IntField("Fast EMA", fast, { fast = it }, Modifier.weight(1f))
                     IntField("Slow EMA", slow, { slow = it }, Modifier.weight(1f))
@@ -319,12 +335,38 @@ private fun StrategyTab(strategyStore: StrategyStore) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text("Apply to price", style = MaterialTheme.typography.labelLarge)
+                PriceChips(macdPrice) { macdPrice = it }
+                Text("Timeframe", style = MaterialTheme.typography.labelLarge)
+                TimeframeChips(tf) { tf = it }
+                SwitchRow("Show on Dashboard", macdShow) { macdShow = it }
+
+                HorizontalDivider()
+                Text("2. RSI", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                IntField("Period", rsiPeriod, { rsiPeriod = it }, Modifier.fillMaxWidth())
+                Text("Apply to price", style = MaterialTheme.typography.labelLarge)
+                PriceChips(rsiPrice) { rsiPrice = it }
+                Text("Timeframe", style = MaterialTheme.typography.labelLarge)
+                TimeframeChips(rsiTf) { rsiTf = it }
+                SwitchRow("Show on Dashboard", rsiShow) { rsiShow = it }
+                Text(
+                    "RSI strategies come in the next update; for now the RSI is shown on the Dashboard only.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
         SectionCard {
             Text("Strategies", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-
+            Text("Group: Customized MACD with Normalization", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "These two strategies read the MACD indicator above.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HorizontalDivider()
+            Text("Strategy 1", style = MaterialTheme.typography.labelLarge)
             SwitchRow("Enable reversal signal in zone strategy", enRev) { enRev = it }
             if (enRev) {
                 HorizontalDivider()
@@ -386,6 +428,7 @@ private fun StrategyTab(strategyStore: StrategyStore) {
 
             HorizontalDivider()
 
+            Text("Strategy 2", style = MaterialTheme.typography.labelLarge)
             SwitchRow("Enable crossover signal strategy", enCross) { enCross = it }
             if (enCross) {
                 DecField("Minimum crossover angle (0-90°)", angle, { angle = it }, Modifier.fillMaxWidth())
@@ -393,7 +436,7 @@ private fun StrategyTab(strategyStore: StrategyStore) {
 
             if (enRev && enCross) {
                 HorizontalDivider()
-                Text("Signal combination", style = MaterialTheme.typography.titleMedium)
+                Text("Signal combination (MACD group)", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = logic == LogicMode.AND, onClick = { logic = LogicMode.AND }, label = { Text("AND") })
                     FilterChip(selected = logic == LogicMode.OR, onClick = { logic = LogicMode.OR }, label = { Text("OR") })
@@ -430,7 +473,9 @@ private fun StrategyTab(strategyStore: StrategyStore) {
                 val sDist = if (showSellParams) sellDist.toDoubleOrNull() else cfg.sellMinDistance
                 val sSlope = if (showSellParams) sellSlope.toDoubleOrNull() else cfg.sellMinSlope
                 val ang = if (enCross) angle.toDoubleOrNull() else cfg.minCrossoverAngle
+                val rp = rsiPeriod.toIntOrNull()
                 val err = StrategyValidator.validate(f, sl, sg, lb, bMin, bMax, sMin, sMax, bDist, bSlope, sDist, sSlope, sellTrigger, ang, enRev, enCross)
+                    ?: StrategyValidator.validateRsi(rp)
                 if (err != null) {
                     indicatorOpen = true   // the error may be about a field inside the collapsed card
                     msg = err
@@ -438,6 +483,8 @@ private fun StrategyTab(strategyStore: StrategyStore) {
                     strategyStore.saveStrategy(
                         StrategyConfig(
                             timeframe = tf, macd = MacdParams(f!!, sl!!, sg!!), normLookback = lb!!,
+                            macdPrice = macdPrice, macdShow = macdShow,
+                            rsiPeriod = rp!!, rsiPrice = rsiPrice, rsiTimeframe = rsiTf, rsiShow = rsiShow,
                             buyZoneMin = bMin!!, buyZoneMax = bMax!!, sellZoneMin = sMin!!, sellZoneMax = sMax!!,
                             enableReversal = enRev, buyMinDistance = bDist!!, buyMinSlope = bSlope!!,
                             sellTrigger = sellTrigger, sellMinDistance = sDist!!, sellMinSlope = sSlope!!,
@@ -463,7 +510,8 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
     var l1 by remember(ex) { mutableStateOf(ex.slLevel1.toString()) }
     var l2 by remember(ex) { mutableStateOf(ex.slLevel2.toString()) }
     var l3 by remember(ex) { mutableStateOf(ex.slLevel3.toString()) }
-    var useSlTp by remember(ex) { mutableStateOf(ex.takerUseSlTp) }
+    var useSl by remember(ex) { mutableStateOf(ex.takerUseSl) }
+    var useTp by remember(ex) { mutableStateOf(ex.takerUseTp) }
     var tSl by remember(ex) { mutableStateOf(fmt(ex.takerStopLossPct)) }
     var tTp by remember(ex) { mutableStateOf(fmt(ex.takerTakeProfitPct)) }
     var orderSize by remember(ex) { mutableStateOf(ex.orderSizeIdr.toString()) }
@@ -519,25 +567,30 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
                 Text("Level 4 is automatic at 100 % filled.", style = MaterialTheme.typography.bodySmall)
             } else {
                 Text("Market taker (market orders)", style = MaterialTheme.typography.bodyMedium)
-                SwitchRow("Use stop loss and take profit", useSlTp) {
-                    useSlTp = it
-                    if (it) { useMinTp = false; useMaxSl = false }    // excludes the options below
+                Text("Automatic exits (sell on their own, no signal needed)", style = MaterialTheme.typography.labelLarge)
+                SwitchRow("Stop loss", useSl) {
+                    useSl = it
+                    if (it) { useMinTp = false; useMaxSl = false }    // excludes the filters below
+                }
+                if (useSl) {
+                    DecField("Stop loss %", tSl, { tSl = it }, Modifier.fillMaxWidth())
+                }
+                SwitchRow("Take profit", useTp) {
+                    useTp = it
+                    if (it) { useMinTp = false; useMaxSl = false }    // excludes the filters below
+                }
+                if (useTp) {
+                    DecField("Take profit %", tTp, { tTp = it }, Modifier.fillMaxWidth())
                 }
                 Text(
-                    "OFF: hold until a SELL signal, no stop loss and no take profit.",
+                    "Measured from the average entry price (fees not included), checked about every 15 s while the bot runs. A SELL signal still sells. Both OFF: hold until a SELL signal.",
                     style = MaterialTheme.typography.bodySmall
                 )
-                if (useSlTp) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DecField("Stop loss %", tSl, { tSl = it }, Modifier.weight(1f))
-                        DecField("Take profit %", tTp, { tTp = it }, Modifier.weight(1f))
-                    }
-                }
                 HorizontalDivider()
                 Text("Filter SELL signals (use one or both)", style = MaterialTheme.typography.labelLarge)
                 SwitchRow("Minimum take profit", useMinTp) {
                     useMinTp = it
-                    if (it) useSlTp = false       // excludes "Use stop loss and take profit"
+                    if (it) { useSl = false; useTp = false }       // excludes the automatic exits
                 }
                 if (useMinTp) {
                     DecField("Minimum take profit %", minTp, { minTp = it }, Modifier.fillMaxWidth())
@@ -548,7 +601,7 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
                 }
                 SwitchRow("Maximum stop loss", useMaxSl) {
                     useMaxSl = it
-                    if (it) useSlTp = false       // excludes "Use stop loss and take profit"
+                    if (it) { useSl = false; useTp = false }       // excludes the automatic exits
                 }
                 if (useMaxSl) {
                     DecField("Maximum stop loss %", maxSl, { maxSl = it }, Modifier.fillMaxWidth())
@@ -558,7 +611,7 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
                     )
                 }
                 Text(
-                    "Trades still follow the signals; these only decide whether a SELL signal is obeyed. P/L is after fees, as on the Positions screen. Cannot be combined with Use stop loss and take profit.",
+                    "Trades still follow the signals; these only decide whether a SELL signal is obeyed. P/L is after fees, as on the Positions screen. Cannot be combined with the automatic Stop loss / Take profit.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -601,7 +654,7 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
                 val ftb = fTakerBuy.toDoubleOrNull()
                 val fts = fTakerSell.toDoubleOrNull()
                 val err = StrategyValidator.validateExecution(
-                    c, ms, mt, a, b, d, useSlTp, ts, tt, size, useMinTp, useMaxSl, mm, xs
+                    c, ms, mt, a, b, d, useSl, useTp, ts, tt, size, useMinTp, useMaxSl, mm, xs
                 ) ?: StrategyValidator.validateFees(fmb, fms, ftb, fts)
                 if (err != null) {
                     msg = err
@@ -610,7 +663,7 @@ private fun ExecutionTab(strategyStore: StrategyStore) {
                         ExecutionConfig(
                             mode = mode, makerChaseCancelPct = c!!, makerStopLossPct = ms!!, makerTakeProfitPct = mt!!,
                             slLevel1 = a!!, slLevel2 = b!!, slLevel3 = d!!,
-                            takerUseSlTp = useSlTp, takerStopLossPct = ts ?: ex.takerStopLossPct,
+                            takerUseSl = useSl, takerUseTp = useTp, takerStopLossPct = ts ?: ex.takerStopLossPct,
                             takerTakeProfitPct = tt ?: ex.takerTakeProfitPct,
                             orderSizeIdr = size!!,
                             takerUseMinTp = useMinTp, takerUseMaxSl = useMaxSl, takerMinTakeProfitPct = mm!!, takerMaxStopLossPct = xs!!

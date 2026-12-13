@@ -62,7 +62,7 @@ object Backtest {
         candles: List<Candle>, cfg: StrategyConfig, ex: ExecutionConfig, fees: FeeRates, initialIdr: Long
     ): BtResult {
         val sorted = candles.sortedBy { it.timeSec }
-        val norm = Normalizer.normalize(Macd.compute(sorted, cfg.macd), cfg.normLookback)
+        val norm = Normalizer.normalize(Macd.compute(sorted, cfg.macd, cfg.macdPrice), cfg.normLookback)
         if (norm.isEmpty() || !cfg.anyEnabled) {
             return BtResult(sorted.size, sorted.firstOrNull()?.timeSec ?: 0, sorted.lastOrNull()?.timeSec ?: 0, initialIdr,
                 initialIdr, emptyList(), null, 0.0, 0, 0.0, 0, 0, false)

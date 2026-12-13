@@ -32,8 +32,17 @@ enum class ExecutionMode { MARKET_MAKER, MARKET_TAKER }
  * percentages of the recent MACD range and work for any coin.
  */
 data class StrategyConfig(
+    /** Timeframe of the Customized MACD indicator (and of the strategies based on it). */
     val timeframe: String = "15",
     val macd: MacdParams = MacdParams(),
+    val macdPrice: AppliedPrice = AppliedPrice.CLOSE,
+    /** Show the MACD chart on the Dashboard (the signal itself is unaffected). */
+    val macdShow: Boolean = true,
+    /** RSI indicator: its own period, price and timeframe. */
+    val rsiPeriod: Int = 14,
+    val rsiPrice: AppliedPrice = AppliedPrice.CLOSE,
+    val rsiTimeframe: String = "15",
+    val rsiShow: Boolean = false,
     val normLookback: Int = 50,
     val buyZoneMin: Double = 0.0,
     val buyZoneMax: Double = 20.0,
@@ -53,11 +62,18 @@ data class StrategyConfig(
 ) {
     /** Identifies the configuration so the "last processed candle" is tracked per configuration. */
     fun key(): String =
-        "$timeframe|${macd.fast}-${macd.slow}-${macd.signal}|$normLookback|" +
+        "$timeframe|${macd.fast}-${macd.slow}-${macd.signal}|$macdPrice|$normLookback|" +
             "$buyZoneMin-$buyZoneMax|$sellZoneMin-$sellZoneMax|" +
             "$enableReversal:$buyMinDistance:$buyMinSlope:$sellTrigger:$sellMinDistance:$sellMinSlope|$enableCrossover:$minCrossoverAngle|$logicMode"
 
     val anyEnabled: Boolean get() = enableReversal || enableCrossover
+
+    /** The shortest timeframe among what the Dashboard shows (used to refresh the price card). */
+    val fastestShownTimeframe: String
+        get() {
+            val shown = listOfNotNull(timeframe, if (rsiShow) rsiTimeframe else null)
+            return shown.minByOrNull { com.indodaxbot.api.Candles.timeframeSeconds(it) ?: Long.MAX_VALUE } ?: timeframe
+        }
 
     /** Candles needed before the indicator is trusted: macd_slow + macd_signal + norm_lookback. */
     val requiredCandles: Int get() = macd.slow + macd.signal + normLookback
@@ -72,13 +88,15 @@ data class ExecutionConfig(
     val slLevel1: Int = 30,
     val slLevel2: Int = 50,
     val slLevel3: Int = 80,
-    val takerUseSlTp: Boolean = false,
+    /** Taker: stop loss and take profit that sell on their own (price watching), independent switches. */
+    val takerUseSl: Boolean = false,
+    val takerUseTp: Boolean = false,
     val takerStopLossPct: Double = 5.0,
     val takerTakeProfitPct: Double = 10.0,
     /** IDR spent per BUY (both modes). */
     val orderSizeIdr: Long = 1_000_000L,
     /**
-     * Taker only; each is mutually exclusive with [takerUseSlTp] but can be used alone or together.
+     * Taker only; each is mutually exclusive with [takerUseSl] and [takerUseTp] but can be used alone or together.
      * Net P/L is after fees, as shown on the Positions screen. They only filter SELL signals:
      * - [takerUseMinTp]: a SELL signal is ignored while P/L is below +[takerMinTakeProfitPct].
      * - [takerUseMaxSl]: a SELL signal is ignored while P/L is a loss smaller than [takerMaxStopLossPct];
@@ -91,6 +109,7 @@ data class ExecutionConfig(
     val takerMaxStopLossPct: Double = 2.0
 ) {
     val takerUseMinMax: Boolean get() = takerUseMinTp || takerUseMaxSl
+    val takerUseSlTp: Boolean get() = takerUseSl || takerUseTp
 }
 
 object StrategyValidator {
@@ -137,6 +156,10 @@ object StrategyValidator {
     }
 
     /** Fee values in percent (0.51 = 0.51 %). Each must be from 0 to 5. */
+    /** RSI period: 2 to 100. */
+    fun validateRsi(period: Int?): String? =
+        if (period == null || period < 2 || period > 100) "RSI period must be from 2 to 100" else null
+
     fun validateFees(makerBuy: Double?, makerSell: Double?, takerBuy: Double?, takerSell: Double?): String? {
         val all = listOf(makerBuy, makerSell, takerBuy, takerSell)
         if (all.any { it == null || !it.isFinite() || it < 0.0 || it > 5.0 }) {
@@ -149,7 +172,7 @@ object StrategyValidator {
     fun validateExecution(
         chase: Double?, makerSl: Double?, makerTp: Double?,
         l1: Int?, l2: Int?, l3: Int?,
-        takerUseSlTp: Boolean, takerSl: Double?, takerTp: Double?,
+        takerUseSl: Boolean, takerUseTp: Boolean, takerSl: Double?, takerTp: Double?,
         orderSizeIdr: Long? = 1_000_000L,
         takerUseMinTp: Boolean = false, takerUseMaxSl: Boolean = false,
         takerMinTp: Double? = 3.0, takerMaxSl: Double? = 2.0
@@ -165,15 +188,13 @@ object StrategyValidator {
         if (l1 < 1 || l1 >= l2 || l2 >= l3 || l3 >= 100) {
             return "Stop-loss levels must increase and stay below 100 (level 4 is 100 % automatically)"
         }
-        if (takerUseSlTp && (takerUseMinTp || takerUseMaxSl)) {
-            return "Use stop loss and take profit cannot be on together with Minimum take profit or Maximum stop loss"
+        if ((takerUseSl || takerUseTp) && (takerUseMinTp || takerUseMaxSl)) {
+            return "Stop loss / Take profit cannot be on together with Minimum take profit or Maximum stop loss"
         }
         if (takerUseMinTp && badPct(takerMinTp, 1000.0)) return "Minimum take profit must be above 0 %"
         if (takerUseMaxSl && badPct(takerMaxSl, 99.0)) return "Maximum stop loss must be above 0 and below 100 %"
-        if (takerUseSlTp) {
-            if (badPct(takerSl, 99.0)) return "Taker stop loss must be above 0 and below 100 %"
-            if (badPct(takerTp, 1000.0)) return "Taker take profit must be above 0 %"
-        }
+        if (takerUseSl && badPct(takerSl, 99.0)) return "Taker stop loss must be above 0 and below 100 %"
+        if (takerUseTp && badPct(takerTp, 1000.0)) return "Taker take profit must be above 0 %"
         return null
     }
 }

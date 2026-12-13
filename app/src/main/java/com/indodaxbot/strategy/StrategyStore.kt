@@ -39,6 +39,9 @@ class StrategyStore(context: Context) {
     fun saveStrategy(c: StrategyConfig) {
         prefs.edit()
             .putString(K_TF, c.timeframe)
+            .putString(K_MACD_PRICE, c.macdPrice.name).putBoolean(K_MACD_SHOW, c.macdShow)
+            .putInt(K_RSI_PERIOD, c.rsiPeriod).putString(K_RSI_PRICE, c.rsiPrice.name)
+            .putString(K_RSI_TF, c.rsiTimeframe).putBoolean(K_RSI_SHOW, c.rsiShow)
             .putInt(K_FAST, c.macd.fast).putInt(K_SLOW, c.macd.slow).putInt(K_SIGNAL, c.macd.signal)
             .putInt(K_LOOKBACK, c.normLookback)
             .putString(K_BUY_MIN, c.buyZoneMin.toString()).putString(K_BUY_MAX, c.buyZoneMax.toString())
@@ -60,7 +63,7 @@ class StrategyStore(context: Context) {
             .putString(K_M_SL, e.makerStopLossPct.toString())
             .putString(K_M_TP, e.makerTakeProfitPct.toString())
             .putInt(K_L1, e.slLevel1).putInt(K_L2, e.slLevel2).putInt(K_L3, e.slLevel3)
-            .putBoolean(K_T_USE, e.takerUseSlTp)
+            .putBoolean(K_T_SL_ON, e.takerUseSl).putBoolean(K_T_TP_ON, e.takerUseTp)
             .putString(K_T_SL, e.takerStopLossPct.toString())
             .putString(K_T_TP, e.takerTakeProfitPct.toString())
             .putLong(K_ORDER, e.orderSizeIdr)
@@ -89,6 +92,12 @@ class StrategyStore(context: Context) {
         val loaded = StrategyConfig(
             timeframe = prefs.getString(K_TF, d.timeframe)?.takeIf { it in Timeframes.all } ?: d.timeframe,
             macd = params,
+            macdPrice = AppliedPrice.parse(prefs.getString(K_MACD_PRICE, null)),
+            macdShow = prefs.getBoolean(K_MACD_SHOW, d.macdShow),
+            rsiPeriod = prefs.getInt(K_RSI_PERIOD, d.rsiPeriod),
+            rsiPrice = AppliedPrice.parse(prefs.getString(K_RSI_PRICE, null)),
+            rsiTimeframe = prefs.getString(K_RSI_TF, d.rsiTimeframe)?.takeIf { it in Timeframes.all } ?: d.rsiTimeframe,
+            rsiShow = prefs.getBoolean(K_RSI_SHOW, d.rsiShow),
             normLookback = prefs.getInt(K_LOOKBACK, d.normLookback),
             buyZoneMin = dbl(K_BUY_MIN, d.buyZoneMin), buyZoneMax = dbl(K_BUY_MAX, d.buyZoneMax),
             sellZoneMin = dbl(K_SELL_MIN, d.sellZoneMin), sellZoneMax = dbl(K_SELL_MAX, d.sellZoneMax),
@@ -113,7 +122,8 @@ class StrategyStore(context: Context) {
             loaded.buyZoneMin, loaded.buyZoneMax, loaded.sellZoneMin, loaded.sellZoneMax,
             loaded.buyMinDistance, loaded.buyMinSlope, loaded.sellMinDistance, loaded.sellMinSlope, loaded.sellTrigger, loaded.minCrossoverAngle, loaded.enableReversal, loaded.enableCrossover
         )
-        return if (err == null) loaded else d.copy(timeframe = loaded.timeframe)
+        val rsiErr = StrategyValidator.validateRsi(loaded.rsiPeriod)
+        return if (err == null && rsiErr == null) loaded else d.copy(timeframe = loaded.timeframe)
     }
 
     private fun loadExecution(): ExecutionConfig {
@@ -131,7 +141,9 @@ class StrategyStore(context: Context) {
             slLevel1 = prefs.getInt(K_L1, d.slLevel1),
             slLevel2 = prefs.getInt(K_L2, d.slLevel2),
             slLevel3 = prefs.getInt(K_L3, d.slLevel3),
-            takerUseSlTp = prefs.getBoolean(K_T_USE, d.takerUseSlTp),
+            // The earlier single switch (taker_use_sl_tp) meant both on.
+            takerUseSl = prefs.getBoolean(K_T_SL_ON, prefs.getBoolean(K_T_USE, false)),
+            takerUseTp = prefs.getBoolean(K_T_TP_ON, prefs.getBoolean(K_T_USE, false)),
             takerStopLossPct = dbl(K_T_SL, d.takerStopLossPct),
             takerTakeProfitPct = dbl(K_T_TP, d.takerTakeProfitPct),
             orderSizeIdr = prefs.getLong(K_ORDER, d.orderSizeIdr),
@@ -144,7 +156,7 @@ class StrategyStore(context: Context) {
         val err = StrategyValidator.validateExecution(
             loaded.makerChaseCancelPct, loaded.makerStopLossPct, loaded.makerTakeProfitPct,
             loaded.slLevel1, loaded.slLevel2, loaded.slLevel3,
-            loaded.takerUseSlTp, loaded.takerStopLossPct, loaded.takerTakeProfitPct, loaded.orderSizeIdr,
+            loaded.takerUseSl, loaded.takerUseTp, loaded.takerStopLossPct, loaded.takerTakeProfitPct, loaded.orderSizeIdr,
             loaded.takerUseMinTp, loaded.takerUseMaxSl, loaded.takerMinTakeProfitPct, loaded.takerMaxStopLossPct
         )
         return if (err == null) loaded else d
@@ -176,7 +188,15 @@ class StrategyStore(context: Context) {
         const val K_L1 = "sl_trigger_level_1"
         const val K_L2 = "sl_trigger_level_2"
         const val K_L3 = "sl_trigger_level_3"
-        const val K_T_USE = "taker_use_sl_tp"
+        const val K_MACD_PRICE = "macd_price"
+        const val K_MACD_SHOW = "macd_show"
+        const val K_RSI_PERIOD = "rsi_period"
+        const val K_RSI_PRICE = "rsi_price"
+        const val K_RSI_TF = "rsi_timeframe"
+        const val K_RSI_SHOW = "rsi_show"
+        const val K_T_USE = "taker_use_sl_tp"   // legacy: one switch for both
+        const val K_T_SL_ON = "taker_use_sl"
+        const val K_T_TP_ON = "taker_use_tp"
         const val K_T_SL = "taker_stop_loss_pct"
         const val K_T_TP = "taker_take_profit_pct"
         const val K_ORDER = "order_size_idr"
