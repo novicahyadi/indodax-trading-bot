@@ -6,14 +6,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Read-only Indodax client for Phase 2: market data, account balances, order lookup.
- * Order placement and cancellation are intentionally NOT here yet (Phase 6).
+ * Indodax client: market data, account, order lookup, and (Phase 6) order creation and cancellation.
+ * createOrder is refused unless [ordersAllowed] is true.
  * Never logs request headers, keys or secrets.
  */
 class IndodaxClient(
@@ -21,7 +23,9 @@ class IndodaxClient(
     private val http: OkHttpClient = defaultHttp(),
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val privateBase: String = "https://api.indodax.com",
-    private val publicBase: String = "https://indodax.com"
+    private val publicBase: String = "https://indodax.com",
+    /** Defense in depth: new orders are refused unless this returns true (the Live "armed" switch). Cancels are always allowed. */
+    private val ordersAllowed: () -> Boolean = { false }
 ) {
     init {
         require(privateBase.startsWith("https://") && publicBase.startsWith("https://")) { "HTTPS only" }
@@ -70,6 +74,36 @@ class IndodaxClient(
         getPrivate("/api/v2/order", linkedMapOf("symbol" to symbol, "origClientOrderId" to clientOrderId))
             .then { Parsers.parseOrder(it) }
 
+    // ---------- Private (signed) writes: Phase 6 ----------
+
+    /**
+     * Sends a new order. A TIMEOUT or NETWORK failure means the outcome is UNKNOWN: the caller must look the
+     * order up by its client id before doing anything else, and must never resend with a new id.
+     */
+    suspend fun createOrder(req: OrderRequest): ApiResult<OrderInfo> {
+        if (!ordersAllowed()) return ApiResult.Failure(Kind.API, "Live trading is not armed; order not sent")
+        req.validate()?.let { return ApiResult.Failure(Kind.MALFORMED, "Order not sent: $it") }
+        return postPrivate("/api/v2/order", req.toParams()).then { Parsers.parseOrder(it) }
+    }
+
+    /** Cancels by exchange order id, or by our client id when [orderId] is null. */
+    suspend fun cancelOrder(symbol: String, orderId: Long?, clientOrderId: String?): ApiResult<OrderInfo> {
+        val p = linkedMapOf("symbol" to symbol)
+        when {
+            orderId != null -> p["orderId"] = orderId.toString()
+            clientOrderId != null -> p["origClientOrderId"] = clientOrderId
+            else -> return ApiResult.Failure(Kind.MALFORMED, "Cancel needs an order id")
+        }
+        return signedRequest("DELETE", "/api/v2/order", p).then { Parsers.parseOrder(it) }
+    }
+
+    /** Fills of one order, looked up by our client id. */
+    suspend fun myTrades(symbol: String, clientOrderId: String): ApiResult<List<MyTrade>> =
+        getPrivate(
+            "/api/v2/myTrades",
+            linkedMapOf("symbol" to symbol, "clientOrderId" to clientOrderId, "limit" to "100")
+        ).then { Parsers.parseMyTrades(it) }
+
     suspend fun testConnection(): ApiResult<ConnectionReport> =
         account().then {
             ApiResult.Success(
@@ -85,20 +119,30 @@ class IndodaxClient(
         return execute(req)
     }
 
-    private suspend fun getPrivate(path: String, params: LinkedHashMap<String, String>): ApiResult<String> {
+    private suspend fun getPrivate(path: String, params: LinkedHashMap<String, String>): ApiResult<String> =
+        signedRequest("GET", path, params)
+
+    private suspend fun postPrivate(path: String, params: LinkedHashMap<String, String>): ApiResult<String> =
+        signedRequest("POST", path, params)
+
+    /** GET/DELETE: parameters in the query string. POST: the same string as a form body. The signed text equals the sent text. */
+    private suspend fun signedRequest(method: String, path: String, params: LinkedHashMap<String, String>): ApiResult<String> {
         val c = credentials() ?: return ApiResult.Failure(Kind.NO_CREDENTIALS, "API key not set")
         privateGate.await()
         params["timestamp"] = clock().toString()
         params["recvWindow"] = "5000"
         val query = Signer.buildQuery(params)
         val sign = Signer.hmacSha256Hex(c.apiSecret, query)
-        val req = Request.Builder()
-            .url("$privateBase$path?$query")
+        val b = Request.Builder()
             .header("Accept", "application/json")
             .header("X-APIKEY", c.apiKey)
             .header("Sign", sign)
-            .get()
-            .build()
+        val req = when (method) {
+            "POST" -> b.url("$privateBase$path")
+                .post(query.toRequestBody("application/x-www-form-urlencoded".toMediaType())).build()
+            "DELETE" -> b.url("$privateBase$path?$query").delete().build()
+            else -> b.url("$privateBase$path?$query").get().build()
+        }
         return execute(req)
     }
 

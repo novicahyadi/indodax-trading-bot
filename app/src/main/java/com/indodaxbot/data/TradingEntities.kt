@@ -108,6 +108,10 @@ interface TradingDao {
     @Query("SELECT COALESCE(SUM(realizedPnlIdr), 0) FROM trading_position WHERE mode = :mode")
     suspend fun allTimeRealizedPnl(mode: String): Long
 
+    /** Realized P/L of positions closed since [sinceMs] (used by the daily loss limit). */
+    @Query("SELECT COALESCE(SUM(realizedPnlIdr), 0) FROM trading_position WHERE mode = :mode AND status = 'CLOSED' AND closedAtMs >= :sinceMs")
+    suspend fun realizedClosedSince(mode: String, sinceMs: Long): Long
+
     @Query("SELECT * FROM trading_position WHERE mode = :mode AND status = 'OPEN' ORDER BY createdAtMs DESC")
     suspend fun openPositions(mode: String): List<Position>
 

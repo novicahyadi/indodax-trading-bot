@@ -34,6 +34,7 @@ private val tabs = listOf("Dashboard", "Positions", "Settings")
 @Composable
 private fun AppRoot(c: AppContainer) {
     var selected by remember { mutableIntStateOf(0) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -52,7 +53,7 @@ private fun AppRoot(c: AppContainer) {
             when (selected) {
                 0 -> DashboardScreen(c)
                 1 -> PositionsScreen(c.client, c.broker)
-                else -> SettingsScreen(c.credentialStore, c.client, c.broker, c.strategyStore)
+                else -> SettingsScreen(c.credentialStore, c.client, c.broker, c.strategyStore, c.liveStore, onKillSwitch = { c.stopBot(ctx) })
             }
         }
     }

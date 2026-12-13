@@ -13,7 +13,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -47,7 +50,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.indodaxbot.api.ApiResult
+import com.indodaxbot.api.Candles
 import com.indodaxbot.api.IndodaxClient
+import com.indodaxbot.bot.LiveStore
+import com.indodaxbot.trading.Backtest
+import com.indodaxbot.trading.BtResult
+import com.indodaxbot.trading.LiveGuard
+import com.indodaxbot.trading.LiveKill
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.indodaxbot.security.CredentialStore
 import com.indodaxbot.strategy.ExecutionConfig
 import com.indodaxbot.strategy.ExecutionMode
@@ -63,11 +74,12 @@ import com.indodaxbot.trading.PaperBroker
 import com.indodaxbot.trading.PaperResult
 import kotlinx.coroutines.launch
 
-private val settingsTabs = listOf("API", "Strategy", "Execution", "Paper", "Bot")
+private val settingsTabs = listOf("API", "Strategy", "Execution", "Paper", "Live", "Backtest", "Bot")
 
 @Composable
 fun SettingsScreen(
-    store: CredentialStore, client: IndodaxClient, broker: PaperBroker, strategyStore: StrategyStore
+    store: CredentialStore, client: IndodaxClient, broker: PaperBroker, strategyStore: StrategyStore,
+    liveStore: LiveStore, onKillSwitch: () -> Unit
 ) {
     var tab by remember { mutableIntStateOf(0) }
     Column {
@@ -81,6 +93,8 @@ fun SettingsScreen(
             1 -> StrategyTab(strategyStore)
             2 -> ExecutionTab(strategyStore)
             3 -> PaperTab(broker)
+            4 -> LiveTab(liveStore, client, onKillSwitch)
+            5 -> BacktestTab(client, strategyStore)
             else -> BotGuideTab()
         }
     }
@@ -702,5 +716,243 @@ private fun BotGuideTab() {
             "The bot runs as a foreground service with a notification. It does not restart after a phone reboot: open the app and tap Start bot again.",
             style = MaterialTheme.typography.bodySmall
         )
+    }
+}
+
+// ------------------------------------------------------------------ Live (Phase 6: safety first)
+
+private fun idrText(n: Long): String =
+    "Rp" + java.text.NumberFormat.getIntegerInstance(java.util.Locale("id", "ID")).format(n)
+
+@Composable
+private fun LiveTab(liveStore: LiveStore, client: IndodaxClient, onKill: () -> Unit) {
+    val s by liveStore.settings.collectAsState()
+    var maxOrder by remember(s) { mutableStateOf(s.maxOrderIdr.toString()) }
+    var dailyLoss by remember(s) { mutableStateOf(s.dailyLossLimitIdr.toString()) }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var showArm by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    fun failText(r: ApiResult.Failure): String = buildString {
+        append("Failed (${r.kind}): ${r.message}")
+        r.apiCode?.let { append(" [code $it]") }
+        if (r.apiCode == -2015) append("\nIndodax rejects keys used from an IP address that is not on the key's whitelist. Trade keys need a registered IP.")
+        if (r.apiCode == -1022) append("\nInvalid signature. Check the key and secret.")
+    }
+
+    TabColumn {
+        SectionCard {
+            Text("LIVE trading", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            NoteBox(
+                if (s.armed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                if (s.armed) "ARMED: real orders are allowed to be sent." else "DISARMED: no real order can be sent."
+            )
+            Text(
+                "This version has the safety layer only: limits, key check, arming and the kill switch. The bot does not send live orders yet; it still trades in PAPER mode only.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+
+        SectionCard {
+            Text("Safety limits", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            IntField("Max order per BUY (IDR)", maxOrder, { maxOrder = it }, Modifier.fillMaxWidth())
+            IntField("Daily loss limit (IDR)", dailyLoss, { dailyLoss = it }, Modifier.fillMaxWidth())
+            Text(
+                "A BUY larger than the max order is refused (not shrunk). When today's realized loss reaches the daily limit, new BUYs are blocked until tomorrow; SELLs stay allowed. Start small.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Button(
+                onClick = {
+                    val mo = maxOrder.toLongOrNull()
+                    val dl = dailyLoss.toLongOrNull()
+                    val err = LiveGuard.validateSettings(mo, dl)
+                    if (err != null) status = err
+                    else { liveStore.save(s.copy(maxOrderIdr = mo!!, dailyLossLimitIdr = dl!!)); status = "Limits saved." }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Save limits") }
+        }
+
+        SectionCard {
+            Text("API key check", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "The key must be allowed to trade and must NOT be allowed to withdraw. Trade keys also need your current IP address on the key's whitelist at Indodax. A phone on mobile data changes IP often, which can make live orders fail.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
+                    busy = true; status = "Checking..."
+                    scope.launch {
+                        status = when (val r = client.account()) {
+                            is ApiResult.Success -> LiveGuard.preflight(r.value)?.let { "NOT OK: $it" }
+                                ?: "OK: trade allowed, withdraw not allowed. IDR free ${r.value.free("IDR").toPlainString()}, BTC free ${r.value.free("BTC").toPlainString()}."
+                            is ApiResult.Failure -> failText(r)
+                        }
+                        busy = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Check API key") }
+        }
+
+        SectionCard {
+            Text("Arming", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (s.armed) {
+                OutlinedButton(onClick = { liveStore.disarm(); status = "Disarmed." }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Disarm LIVE trading")
+                }
+            } else {
+                Button(enabled = !busy, onClick = { typed = ""; showArm = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Arm LIVE trading...")
+                }
+            }
+        }
+
+        SectionCard {
+            Text("Kill switch", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "One tap: disarms LIVE, stops the bot, and cancels every open BTC/IDR order on the exchange. It does NOT sell BTC you already hold.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Button(
+                enabled = !busy,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                onClick = {
+                    busy = true
+                    liveStore.disarm()
+                    onKill()
+                    status = "Stopped and disarmed. Cancelling open orders..."
+                    scope.launch {
+                        status = "Stopped and disarmed. " + LiveKill.cancelAll(client)
+                        busy = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("KILL SWITCH") }
+        }
+
+        if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium)
+    }
+
+    if (showArm) {
+        AlertDialog(
+            onDismissRequest = { showArm = false },
+            title = { Text("Arm LIVE trading?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Real money will be at risk once the bot sends live orders. The API key will be checked first. Type LIVE to confirm.")
+                    OutlinedTextField(value = typed, onValueChange = { typed = it.trim() }, singleLine = true, label = { Text("Type LIVE") })
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = typed == "LIVE" && !busy,
+                    onClick = {
+                        showArm = false; busy = true; status = "Checking the API key..."
+                        scope.launch {
+                            status = when (val r = client.account()) {
+                                is ApiResult.Success -> {
+                                    val err = LiveGuard.preflight(r.value)
+                                    if (err == null) { liveStore.save(s.copy(armed = true)); "LIVE armed." } else "Not armed: $err"
+                                }
+                                is ApiResult.Failure -> "Not armed. " + failText(r)
+                            }
+                            busy = false
+                        }
+                    }
+                ) { Text("Arm") }
+            },
+            dismissButton = { TextButton(onClick = { showArm = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+// ------------------------------------------------------------------ Backtest
+
+@Composable
+private fun BacktestTab(client: IndodaxClient, strategyStore: StrategyStore) {
+    var count by remember { mutableStateOf("1000") }
+    var initial by remember { mutableStateOf("10000000") }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<BtResult?>(null) }
+    val scope = rememberCoroutineScope()
+    val fmtTime = remember { java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.US) }
+    fun time(sec: Long) = fmtTime.format(java.util.Date(sec * 1000))
+
+    TabColumn {
+        SectionCard {
+            Text("Backtest", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(
+                "Replays your saved Strategy, Execution and fee settings over past candles. It is an estimate: market orders fill at the candle close with no spread or slippage, and the price history may be shorter than requested.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            IntField("Candles to load", count, { count = it }, Modifier.fillMaxWidth())
+            IntField("Start balance (IDR)", initial, { initial = it }, Modifier.fillMaxWidth())
+            Button(
+                enabled = !busy,
+                onClick = {
+                    val n = count.toIntOrNull()
+                    val init = initial.toLongOrNull()
+                    val cfg = strategyStore.config.value
+                    when {
+                        n == null || n < 100 || n > 5000 -> msg = "Candles must be from 100 to 5000"
+                        init == null || init < 100_000L -> msg = "Start balance must be at least Rp100000"
+                        !cfg.anyEnabled -> msg = "Both strategies are OFF in Settings > Strategy"
+                        else -> {
+                            busy = true; result = null; msg = "Loading candles..."
+                            scope.launch {
+                                when (val r = client.candles("BTCIDR", cfg.timeframe, n)) {
+                                    is ApiResult.Failure -> msg = "Failed (${r.kind}): ${r.message}"
+                                    is ApiResult.Success -> {
+                                        val tfSec = Candles.timeframeSeconds(cfg.timeframe) ?: 900L
+                                        val nowSec = System.currentTimeMillis() / 1000
+                                        val closed = r.value.filter { it.timeSec + tfSec <= nowSec }   // drop the forming candle
+                                        if (closed.size < cfg.requiredCandles + 10) {
+                                            msg = "Only ${closed.size} closed candles came back; need at least ${cfg.requiredCandles + 10}."
+                                        } else {
+                                            val res = withContext(Dispatchers.Default) {
+                                                Backtest.run(closed, cfg, strategyStore.execution.value, strategyStore.fees.value, init)
+                                            }
+                                            result = res
+                                            msg = "Loaded ${closed.size} closed candles (${cfg.timeframe}), tested ${res.candles}."
+                                        }
+                                    }
+                                }
+                                busy = false
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (busy) "Running..." else "Run backtest") }
+            if (msg.isNotEmpty()) Text(msg, style = MaterialTheme.typography.bodyMedium)
+        }
+
+        result?.let { r ->
+            SectionCard {
+                Text("Result", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Period: ${time(r.fromSec)} to ${time(r.toSec)}", style = MaterialTheme.typography.bodyMedium)
+                Text("Net P/L: ${idrText(r.netPnlIdr)} (${"%.2f".format(r.returnPct)}%)", style = MaterialTheme.typography.bodyMedium)
+                Text("Buy and hold over the same period: ${"%.2f".format(r.buyHoldPct)}%", style = MaterialTheme.typography.bodyMedium)
+                Text("Closed trades: ${r.trades.size}  ·  win rate: ${r.winRatePct?.let { "%.0f%%".format(it) } ?: "-"}", style = MaterialTheme.typography.bodyMedium)
+                Text("Max drawdown: ${"%.2f".format(r.maxDrawdownPct)}%  ·  fees paid: ${idrText(r.feesIdr)}", style = MaterialTheme.typography.bodyMedium)
+                Text("Signals: ${r.signalsSeen} (${r.signalsSkipped} not executed)${if (r.openAtEnd) "  ·  a position is still open" else ""}", style = MaterialTheme.typography.bodyMedium)
+            }
+            if (r.trades.isNotEmpty()) {
+                SectionCard {
+                    Text("Trades (latest ${minOf(30, r.trades.size)})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    r.trades.takeLast(30).reversed().forEach { t ->
+                        Text(
+                            "${time(t.entryTimeSec)} -> ${time(t.exitTimeSec)}  ${idrText(t.pnlIdr)} (${"%.2f".format(t.pnlPct)}%)  ${t.reason}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
     }
 }

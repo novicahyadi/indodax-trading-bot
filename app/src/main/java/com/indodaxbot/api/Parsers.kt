@@ -120,4 +120,25 @@ object Parsers {
         }
         return ApiResult.Success(out)
     }
+
+    /** GET /api/v2/myTrades: an object with a "data" array (or a TAPI error object). */
+    fun parseMyTrades(body: String): ApiResult<List<MyTrade>> {
+        val o = obj(body) ?: return malformed("myTrades")
+        apiError(o)?.let { return it }
+        val a = o.optJSONArray("data") ?: return malformed("myTrades")
+        val out = ArrayList<MyTrade>(a.length())
+        for (i in 0 until a.length()) {
+            val t = a.optJSONObject(i) ?: return malformed("myTrades")
+            out.add(
+                MyTrade(
+                    tradeId = t.optString("tradeId"), orderId = t.optString("orderId"),
+                    clientOrderId = t.optString("clientOrderId"),
+                    price = dec(t, "price"), qty = dec(t, "qty"), quoteQty = dec(t, "quoteQty"),
+                    commission = dec(t, "commission"), commissionAsset = t.optString("commissionAsset").uppercase(),
+                    isBuyer = t.optBoolean("isBuyer"), isMaker = t.optBoolean("isMaker"), timeMs = t.optLong("time")
+                )
+            )
+        }
+        return ApiResult.Success(out)
+    }
 }
