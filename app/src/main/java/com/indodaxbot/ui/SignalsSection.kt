@@ -76,7 +76,7 @@ fun SignalsSection(service: SignalService, store: StrategyStore, refreshTick: In
                     error = null
                     val now = System.currentTimeMillis()
                     waitMs = Candles.msUntilNextClose(
-                        Candles.timeframeSeconds(r.value.config.timeframe) ?: 900L, now, CANDLE_CLOSE_DELAY_MS
+                        Candles.timeframeSeconds(r.value.config.evalTimeframe) ?: 900L, now, CANDLE_CLOSE_DELAY_MS
                     )
                 }
                 is ApiResult.Failure -> {
@@ -91,7 +91,7 @@ fun SignalsSection(service: SignalService, store: StrategyStore, refreshTick: In
     // Show the snapshot only if it belongs to the applied configuration (avoids stale numbers after Apply).
     val s = snap?.takeIf { it.config == config }
     val eval = s?.evaluation
-    val type = eval?.type ?: SignalType.HOLD
+    val type = s?.type ?: SignalType.HOLD
     val sigColor = when (type) {
         SignalType.BUY -> SigGreen
         SignalType.SELL -> SigRed
@@ -106,9 +106,9 @@ fun SignalsSection(service: SignalService, store: StrategyStore, refreshTick: In
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("MACD Signal", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Signal", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    Timeframes.label(config.timeframe),
+                    Timeframes.label(config.evalTimeframe),
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -118,7 +118,7 @@ fun SignalsSection(service: SignalService, store: StrategyStore, refreshTick: In
             }
 
             Text(
-                if (eval == null) "…" else if (!config.anyEnabled) "OFF" else type.name,
+                if (eval == null) "…" else if (!config.anySignal) "OFF" else type.name,
                 color = sigColor,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
@@ -128,6 +128,15 @@ fun SignalsSection(service: SignalService, store: StrategyStore, refreshTick: In
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             )
 
+            if (config.anyEnabled && config.rsiGroupOn) {
+                Text(
+                    "Groups combined with ${config.groupLogic.name}: " +
+                        "MACD ${s?.macdGroup?.type?.name ?: "…"} (${Timeframes.label(config.timeframe)}) · " +
+                        "RSI ${s?.rsiGroup?.type?.name ?: "…"} (${Timeframes.label(config.rsiTimeframe)})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Row(Modifier.fillMaxWidth()) {
                 SigValue("MACD (0-100)", num(eval?.latest?.macdNorm), Modifier.weight(1f))
                 SigValue("Signal (0-100)", num(eval?.latest?.signalNorm), Modifier.weight(1f))
@@ -169,13 +178,32 @@ fun SignalsSection(service: SignalService, store: StrategyStore, refreshTick: In
                 )
             }
 
+            if (config.rsiGroupOn) {
+                HorizontalDivider()
+                Text(
+                    "RSI ${config.rsiPeriod}  ·  ${config.rsiPrice.name.lowercase()}  ·  levels ${num(config.rsiOversold)}/${num(config.rsiOverbought)}" +
+                        if (config.rsiStrat.let { listOf(it.basicOn, it.divOn, it.swingOn, it.maOn, it.trendOn, it.stochOn).count { b -> b } } > 1) "  ·  logic ${config.rsiStrat.logicMode.name}" else "",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                val names = linkedMapOf(
+                    "basic" to "Basic", "divergence" to "Divergence", "swing" to "Swing rejection",
+                    "ma" to "MA crossover", "trend" to "Trendline", "stoch" to "Stochastic RSI"
+                )
+                Text(
+                    names.filterKeys { s?.rsiDetail?.containsKey(it) == true || s == null }
+                        .map { (k, v) -> "$v: ${s?.rsiDetail?.get(k)?.name ?: "…"}" }.joinToString("  ·  "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             val last = s?.lastSignal
-            if (config.anyEnabled) Text(
+            if (config.anySignal) Text(
                 if (last != null) "Last signal: ${last.type} · ${dateTime(last.candleTimeSec * 1000)}"
                 else "No BUY/SELL signal recorded yet",
                 style = MaterialTheme.typography.bodyMedium
             )
-            eval?.latest?.let {
+            if (!config.anyEnabled) Unit else eval?.latest?.let {
                 val tfSec = Candles.timeframeSeconds(config.timeframe) ?: 900L
                 Text(
                     "Based on candle closed ${dateTime((it.timeSec + tfSec) * 1000)}",
@@ -183,14 +211,14 @@ fun SignalsSection(service: SignalService, store: StrategyStore, refreshTick: In
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (eval != null && eval.status != EvalStatus.OK && config.anyEnabled) {
+            if (s != null && s.status != EvalStatus.OK && config.anySignal) {
                 Text(
-                    "No signal: ${eval.note ?: eval.status.name}",
+                    "No signal: ${s.note ?: s.status.name}",
                     style = MaterialTheme.typography.bodySmall,
                     color = SigRed
                 )
-            } else if (eval?.note != null) {
-                Text(eval.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (s?.note != null) {
+                Text(s.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             error?.let {
                 Text("Last refresh failed ($it)", style = MaterialTheme.typography.bodySmall, color = SigRed)

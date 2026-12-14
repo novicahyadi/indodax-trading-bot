@@ -80,14 +80,14 @@ fun RsiSection(client: IndodaxClient, store: StrategyStore, refreshTick: Int) {
     val last = shown.lastOrNull()?.value
     val zone = when {
         last == null -> "…"
-        last < 30.0 -> "Oversold"
-        last > 70.0 -> "Overbought"
+        last < cfg.rsiOversold -> "Oversold"
+        last > cfg.rsiOverbought -> "Overbought"
         else -> "Neutral"
     }
     val zoneColor = when {
         last == null -> MaterialTheme.colorScheme.onSurfaceVariant
-        last < 30.0 -> Color(0xFF1B8A4B)
-        last > 70.0 -> Color(0xFFC62828)
+        last < cfg.rsiOversold -> Color(0xFF1B8A4B)
+        last > cfg.rsiOverbought -> Color(0xFFC62828)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val grid = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
@@ -128,7 +128,7 @@ fun RsiSection(client: IndodaxClient, store: StrategyStore, refreshTick: Int) {
                     val w = size.width
                     val h = size.height
                     fun y(v: Double) = (h * (1.0 - v / 100.0)).toFloat()
-                    for (level in listOf(30.0, 50.0, 70.0)) {
+                    for (level in listOf(cfg.rsiOversold, 50.0, cfg.rsiOverbought)) {
                         drawLine(grid, Offset(0f, y(level)), Offset(w, y(level)), strokeWidth = if (level == 50.0) 1f else 2f)
                     }
                     val step = w / (shown.size - 1)
@@ -140,7 +140,7 @@ fun RsiSection(client: IndodaxClient, store: StrategyStore, refreshTick: Int) {
                     drawPath(path, RsiPurple, style = Stroke(width = 3f))
                 }
                 Text(
-                    "Levels 30 / 50 / 70",
+                    "Levels ${"%.0f".format(cfg.rsiOversold)} / 50 / ${"%.0f".format(cfg.rsiOverbought)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -1,11 +1,10 @@
 package com.indodaxbot.trading
 
 import com.indodaxbot.api.Candle
-import com.indodaxbot.strategy.DualSignal
+import com.indodaxbot.api.Candles
+import com.indodaxbot.strategy.SignalEngine
 import com.indodaxbot.strategy.ExecutionConfig
 import com.indodaxbot.strategy.ExecutionMode
-import com.indodaxbot.strategy.Macd
-import com.indodaxbot.strategy.Normalizer
 import com.indodaxbot.strategy.SignalType
 import com.indodaxbot.strategy.StrategyConfig
 
@@ -59,16 +58,28 @@ object Backtest {
     }
 
     fun run(
-        candles: List<Candle>, cfg: StrategyConfig, ex: ExecutionConfig, fees: FeeRates, initialIdr: Long
+        candles: List<Candle>, cfg: StrategyConfig, ex: ExecutionConfig, fees: FeeRates, initialIdr: Long,
+        macdCandles: List<Candle>? = null, rsiCandles: List<Candle> = emptyList()
     ): BtResult {
+        // [candles] are the base candles (the smallest timeframe in use); the group candles may differ.
         val sorted = candles.sortedBy { it.timeSec }
-        val norm = Normalizer.normalize(Macd.compute(sorted, cfg.macd, cfg.macdPrice), cfg.normLookback)
-        if (norm.isEmpty() || !cfg.anyEnabled) {
+        val baseTf = Candles.timeframeSeconds(cfg.evalTimeframe) ?: 900L
+        val macdTf = Candles.timeframeSeconds(cfg.timeframe) ?: baseTf
+        val rsiTf = Candles.timeframeSeconds(cfg.rsiTimeframe) ?: baseTf
+        val macdTl = if (cfg.anyEnabled) SignalEngine.macdTimeline((macdCandles ?: sorted).sortedBy { it.timeSec }, macdTf, cfg) else null
+        val rsiTl = if (cfg.rsiGroupOn && rsiCandles.size > cfg.rsiPeriod + 1) {
+            SignalEngine.rsiTimeline(rsiCandles.sortedBy { it.timeSec }, rsiTf, cfg)
+        } else null
+        val ready = cfg.anySignal && (!cfg.anyEnabled || macdTl != null) && (!cfg.rsiGroupOn || rsiTl != null)
+        var startK = if (ready) sorted.indexOfFirst { c ->
+            val t = c.timeSec + baseTf
+            (macdTl == null || macdTl.at(t) != null) && (rsiTl == null || rsiTl.at(t) != null)
+        } else -1
+        if (startK < 0) {
             return BtResult(sorted.size, sorted.firstOrNull()?.timeSec ?: 0, sorted.lastOrNull()?.timeSec ?: 0, initialIdr,
                 initialIdr, emptyList(), null, 0.0, 0, 0.0, 0, 0, false)
         }
-        val idxByTime = HashMap<Long, Int>().also { m -> sorted.forEachIndexed { i, c -> m[c.timeSec] = i } }
-        val startK = idxByTime[norm.first().timeSec] ?: 0
+        var lastIdentity = ""
         val sim = Sim(initialIdr)
         val trades = ArrayList<BtTrade>()
         var feesPaid = 0L
@@ -170,8 +181,10 @@ object Backtest {
             }
 
             // 3) The signal on this candle's close.
-            val ni = k - startK
-            val type = if (ni in norm.indices) DualSignal.detectAt(norm, ni, cfg) else SignalType.HOLD
+            val closeSec = c.timeSec + baseTf
+            val combined = SignalEngine.combine(macdTl?.at(closeSec), rsiTl?.at(closeSec), cfg.groupLogic)
+            val type = if (combined.identity != lastIdentity) combined.type else SignalType.HOLD
+            if (combined.type != SignalType.HOLD) lastIdentity = combined.identity
             if (type != SignalType.HOLD) {
                 seen++
                 val actions = ExecutionPlanner.onSignal(type, cycle(cl), SignalCandle(lo, hi), Market(cl, cl, cl), ex)

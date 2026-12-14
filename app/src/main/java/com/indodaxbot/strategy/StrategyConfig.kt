@@ -27,6 +27,82 @@ enum class SellTrigger { ONCE_TOUCHING, WAIT_REVERSAL }
 
 enum class ExecutionMode { MARKET_MAKER, MARKET_TAKER }
 
+/** Basic RSI: fire when RSI enters the zone (crosses beyond the level) or when it leaves it again. */
+enum class BasicTrigger { ENTER_ZONE, LEAVE_ZONE }
+
+enum class MaType { SMA, EMA }
+
+/** The six RSI strategies. Each has its own switch and parameters, set by the user when it is switched on. */
+data class RsiStrategyConfig(
+    val logicMode: LogicMode = LogicMode.OR,
+    val basicOn: Boolean = false,
+    val basicTrigger: BasicTrigger = BasicTrigger.ENTER_ZONE,
+    val divOn: Boolean = false,
+    val divPivot: Int = 3,
+    val divLookback: Int = 30,
+    val divMinDiff: Double = 1.0,
+    val swingOn: Boolean = false,
+    val swingMaxBars: Int = 40,
+    val swingMinPullback: Double = 2.0,
+    val maOn: Boolean = false,
+    val maShort: Int = 10,
+    val maLong: Int = 50,
+    val maType: MaType = MaType.SMA,
+    val trendOn: Boolean = false,
+    val trendPivot: Int = 3,
+    val trendLookback: Int = 50,
+    val stochOn: Boolean = false,
+    val stochLength: Int = 14,
+    val stochSmoothK: Int = 3,
+    val stochSmoothD: Int = 3,
+    val stochOversold: Double = 20.0,
+    val stochOverbought: Double = 80.0
+) {
+    val anyOn: Boolean get() = basicOn || divOn || swingOn || maOn || trendOn || stochOn
+
+    /** Longest history any enabled strategy looks at (candles), used to size the candle request. */
+    val lookbackNeeded: Int
+        get() = maxOf(
+            if (divOn) divLookback + 2 * divPivot + 5 else 0,
+            if (swingOn) swingMaxBars + 5 else 0,
+            if (maOn) maLong * 3 else 0,
+            if (trendOn) trendLookback + 2 * trendPivot + 5 else 0,
+            if (stochOn) (stochLength + stochSmoothK + stochSmoothD) * 3 else 0,
+            10
+        )
+
+    fun encode(): String = listOf(
+        "lm=$logicMode", "b=$basicOn", "bt=$basicTrigger",
+        "d=$divOn", "dp=$divPivot", "dl=$divLookback", "dd=$divMinDiff",
+        "s=$swingOn", "sb=$swingMaxBars", "sp=$swingMinPullback",
+        "m=$maOn", "ms=$maShort", "ml=$maLong", "mt=$maType",
+        "t=$trendOn", "tp=$trendPivot", "tl=$trendLookback",
+        "k=$stochOn", "kl=$stochLength", "kk=$stochSmoothK", "kd=$stochSmoothD", "ko=$stochOversold", "kb=$stochOverbought"
+    ).joinToString(";")
+
+    companion object {
+        fun decode(text: String?): RsiStrategyConfig {
+            val d = RsiStrategyConfig()
+            if (text.isNullOrBlank()) return d
+            val m = text.split(";").mapNotNull { it.split("=", limit = 2).takeIf { p -> p.size == 2 }?.let { p -> p[0] to p[1] } }.toMap()
+            fun b(k: String, def: Boolean) = m[k]?.toBooleanStrictOrNull() ?: def
+            fun i(k: String, def: Int) = m[k]?.toIntOrNull() ?: def
+            fun dd(k: String, def: Double) = m[k]?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: def
+            fun <T : Enum<T>> e(k: String, def: T, parse: (String) -> T) = try { m[k]?.let(parse) ?: def } catch (x: IllegalArgumentException) { def }
+            return RsiStrategyConfig(
+                logicMode = e("lm", d.logicMode) { LogicMode.valueOf(it) },
+                basicOn = b("b", d.basicOn), basicTrigger = e("bt", d.basicTrigger) { BasicTrigger.valueOf(it) },
+                divOn = b("d", d.divOn), divPivot = i("dp", d.divPivot), divLookback = i("dl", d.divLookback), divMinDiff = dd("dd", d.divMinDiff),
+                swingOn = b("s", d.swingOn), swingMaxBars = i("sb", d.swingMaxBars), swingMinPullback = dd("sp", d.swingMinPullback),
+                maOn = b("m", d.maOn), maShort = i("ms", d.maShort), maLong = i("ml", d.maLong), maType = e("mt", d.maType) { MaType.valueOf(it) },
+                trendOn = b("t", d.trendOn), trendPivot = i("tp", d.trendPivot), trendLookback = i("tl", d.trendLookback),
+                stochOn = b("k", d.stochOn), stochLength = i("kl", d.stochLength), stochSmoothK = i("kk", d.stochSmoothK),
+                stochSmoothD = i("kd", d.stochSmoothD), stochOversold = dd("ko", d.stochOversold), stochOverbought = dd("kb", d.stochOverbought)
+            )
+        }
+    }
+}
+
 /**
  * Everything the signal engine needs. The indicator is normalized to 0-100, so the zones are
  * percentages of the recent MACD range and work for any coin.
@@ -43,6 +119,12 @@ data class StrategyConfig(
     val rsiPrice: AppliedPrice = AppliedPrice.CLOSE,
     val rsiTimeframe: String = "15",
     val rsiShow: Boolean = false,
+    /** RSI levels: below [rsiOversold] is oversold, above [rsiOverbought] is overbought. */
+    val rsiOversold: Double = 30.0,
+    val rsiOverbought: Double = 70.0,
+    val rsiStrat: RsiStrategyConfig = RsiStrategyConfig(),
+    /** How the MACD group and the RSI group are combined when both have strategies switched on. */
+    val groupLogic: LogicMode = LogicMode.OR,
     val normLookback: Int = 50,
     val buyZoneMin: Double = 0.0,
     val buyZoneMax: Double = 20.0,
@@ -64,9 +146,20 @@ data class StrategyConfig(
     fun key(): String =
         "$timeframe|${macd.fast}-${macd.slow}-${macd.signal}|$macdPrice|$normLookback|" +
             "$buyZoneMin-$buyZoneMax|$sellZoneMin-$sellZoneMax|" +
-            "$enableReversal:$buyMinDistance:$buyMinSlope:$sellTrigger:$sellMinDistance:$sellMinSlope|$enableCrossover:$minCrossoverAngle|$logicMode"
+            "$enableReversal:$buyMinDistance:$buyMinSlope:$sellTrigger:$sellMinDistance:$sellMinSlope|$enableCrossover:$minCrossoverAngle|$logicMode" + (if (rsiStrat.anyOn) "|rsi:$rsiTimeframe:$rsiPeriod:$rsiPrice:$rsiOversold:$rsiOverbought:$groupLogic:${rsiStrat.encode()}" else "")
 
+    /** MACD group has at least one strategy on. */
     val anyEnabled: Boolean get() = enableReversal || enableCrossover
+    val rsiGroupOn: Boolean get() = rsiStrat.anyOn
+    /** Any strategy at all (MACD or RSI) is on. */
+    val anySignal: Boolean get() = anyEnabled || rsiGroupOn
+
+    /** Signals are evaluated when a candle of this (smallest used) timeframe closes. */
+    val evalTimeframe: String
+        get() {
+            val used = listOfNotNull(if (anyEnabled || !rsiGroupOn) timeframe else null, if (rsiGroupOn) rsiTimeframe else null)
+            return used.minByOrNull { com.indodaxbot.api.Candles.timeframeSeconds(it) ?: Long.MAX_VALUE } ?: timeframe
+        }
 
     /** The shortest timeframe among what the Dashboard shows (used to refresh the price card). */
     val fastestShownTimeframe: String
@@ -159,6 +252,40 @@ object StrategyValidator {
     /** RSI period: 2 to 100. */
     fun validateRsi(period: Int?): String? =
         if (period == null || period < 2 || period > 100) "RSI period must be from 2 to 100" else null
+
+    fun validateRsiLevels(os: Double?, ob: Double?): String? {
+        if (os == null || ob == null || !os.isFinite() || !ob.isFinite()) return "RSI levels must be numbers"
+        if (os < 1.0 || os >= 50.0) return "RSI oversold level must be from 1 to below 50"
+        if (ob <= 50.0 || ob > 99.0) return "RSI overbought level must be above 50 and at most 99"
+        return null
+    }
+
+    /** Parameters of the enabled RSI strategies only. */
+    fun validateRsiStrategies(r: RsiStrategyConfig): String? {
+        if (r.divOn) {
+            if (r.divPivot !in 1..10) return "Divergence: pivot window must be from 1 to 10"
+            if (r.divLookback !in 10..200) return "Divergence: lookback must be from 10 to 200 candles"
+            if (!r.divMinDiff.isFinite() || r.divMinDiff < 0.0 || r.divMinDiff > 50.0) return "Divergence: minimum RSI difference must be from 0 to 50"
+        }
+        if (r.swingOn) {
+            if (r.swingMaxBars !in 5..200) return "Swing rejection: max candles must be from 5 to 200"
+            if (!r.swingMinPullback.isFinite() || r.swingMinPullback < 0.0 || r.swingMinPullback > 30.0) return "Swing rejection: minimum pullback must be from 0 to 30"
+        }
+        if (r.maOn) {
+            if (r.maShort !in 2..100 || r.maLong !in 3..300) return "RSI MA crossover: periods must be from 2 to 100 (short) and 3 to 300 (long)"
+            if (r.maShort >= r.maLong) return "RSI MA crossover: short period must be smaller than long period"
+        }
+        if (r.trendOn) {
+            if (r.trendPivot !in 1..10) return "Trendline: pivot window must be from 1 to 10"
+            if (r.trendLookback !in 10..300) return "Trendline: lookback must be from 10 to 300 candles"
+        }
+        if (r.stochOn) {
+            if (r.stochLength !in 2..100 || r.stochSmoothK !in 1..20 || r.stochSmoothD !in 1..20) return "Stochastic RSI: length 2-100, smoothing 1-20"
+            val o = r.stochOversold; val b = r.stochOverbought
+            if (!o.isFinite() || !b.isFinite() || o < 1.0 || o >= 50.0 || b <= 50.0 || b > 99.0) return "Stochastic RSI: oversold must be 1 to below 50, overbought above 50 to 99"
+        }
+        return null
+    }
 
     fun validateFees(makerBuy: Double?, makerSell: Double?, takerBuy: Double?, takerSell: Double?): String? {
         val all = listOf(makerBuy, makerSell, takerBuy, takerSell)

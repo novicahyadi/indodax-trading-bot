@@ -52,6 +52,8 @@ class StrategyStore(context: Context) {
             .putString(K_SELL_DIST, c.sellMinDistance.toString()).putString(K_SELL_SLOPE, c.sellMinSlope.toString())
             .putBoolean(K_EN_CROSS, c.enableCrossover).putString(K_ANGLE, c.minCrossoverAngle.toString())
             .putString(K_LOGIC, c.logicMode.name)
+            .putString(K_RSI_OS, c.rsiOversold.toString()).putString(K_RSI_OB, c.rsiOverbought.toString())
+            .putString(K_GROUP_LOGIC, c.groupLogic.name).putString(K_RSI_STRAT, c.rsiStrat.encode())
             .apply()
         _config.value = c
     }
@@ -114,7 +116,14 @@ class StrategyStore(context: Context) {
             sellMinSlope = dbl(K_SELL_SLOPE, d.sellMinSlope),
             enableCrossover = prefs.getBoolean(K_EN_CROSS, d.enableCrossover),
             minCrossoverAngle = dbl(K_ANGLE, d.minCrossoverAngle),
-            logicMode = logic
+            logicMode = logic,
+            rsiOversold = dbl(K_RSI_OS, d.rsiOversold), rsiOverbought = dbl(K_RSI_OB, d.rsiOverbought),
+            groupLogic = try {
+                LogicMode.valueOf(prefs.getString(K_GROUP_LOGIC, null) ?: d.groupLogic.name)
+            } catch (e: IllegalArgumentException) {
+                d.groupLogic
+            },
+            rsiStrat = RsiStrategyConfig.decode(prefs.getString(K_RSI_STRAT, null))
         )
         // Fall back to defaults if stored values somehow fail validation.
         val err = StrategyValidator.validate(
@@ -123,6 +132,8 @@ class StrategyStore(context: Context) {
             loaded.buyMinDistance, loaded.buyMinSlope, loaded.sellMinDistance, loaded.sellMinSlope, loaded.sellTrigger, loaded.minCrossoverAngle, loaded.enableReversal, loaded.enableCrossover
         )
         val rsiErr = StrategyValidator.validateRsi(loaded.rsiPeriod)
+            ?: StrategyValidator.validateRsiLevels(loaded.rsiOversold, loaded.rsiOverbought)
+            ?: StrategyValidator.validateRsiStrategies(loaded.rsiStrat)
         return if (err == null && rsiErr == null) loaded else d.copy(timeframe = loaded.timeframe)
     }
 
@@ -194,6 +205,10 @@ class StrategyStore(context: Context) {
         const val K_RSI_PRICE = "rsi_price"
         const val K_RSI_TF = "rsi_timeframe"
         const val K_RSI_SHOW = "rsi_show"
+        const val K_RSI_OS = "rsi_oversold"
+        const val K_RSI_OB = "rsi_overbought"
+        const val K_GROUP_LOGIC = "group_logic_mode"
+        const val K_RSI_STRAT = "rsi_strategies"
         const val K_T_USE = "taker_use_sl_tp"   // legacy: one switch for both
         const val K_T_SL_ON = "taker_use_sl"
         const val K_T_TP_ON = "taker_use_tp"

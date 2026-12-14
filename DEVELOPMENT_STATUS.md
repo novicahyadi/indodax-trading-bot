@@ -166,3 +166,12 @@ Backtest limits: OHLC only (no spread/slippage), market orders at candle close, 
 - Strategies card: the two MACD strategies are grouped under "Group: Customized MACD with Normalization".
 - NOT done yet (Stage 2): the 6 RSI strategies (basic 30/70, divergence, swing rejection, RSI + MA crossover, RSI trendline, stochastic RSI), the per-group AND/OR plus group-to-group AND/OR, evaluation on the smallest timeframe among the indicators in use. Signals still come from the MACD indicator only; the RSI is display-only for now.
 - Not verified: how Indodax candles behave at each timeframe for RSI warm-up; RSI is computed on the last ~150+ candles.
+
+## Stage 2 – RSI strategies, group combination (NOT compiled yet)
+- Indicator Settings card: no numbering; accordion (tap an indicator to expand, the other collapses); RSI got **Level** (oversold/overbought, default 30/70) used by the chart and the strategies.
+- Six RSI strategies (Basic, Divergence, Swing rejection, RSI+MA crossover, Trendline, Stochastic RSI), each with a switch and its own parameters (shown when switched on). They give one-time events.
+- Combination: AND/OR inside the RSI group, AND/OR inside the MACD group, then AND/OR between the groups.
+- Evaluation runs when a candle of the smallest used timeframe closes; a group on a larger timeframe holds its signal for its own candle. A signal is traded once per "identity" (type + contributing candles), remembered in SharedPreferences (no DB change). Freshness is checked per contributing group.
+- Backtest uses the same rules (multi-timeframe).
+- Files: strategy/RsiStrategies.kt, SignalEngine.kt, StrategyConfig/Store/SignalService, bot/BotEngine, trading/Backtest, ui/Settings/Signals/RsiCard, AppContainer, tests/RsiStrategiesTest.
+- Known limits: RSI swing/divergence/trendline definitions are one reasonable interpretation; Dashboard shows per-strategy results only (no RSI markers on the chart); untested on real data.

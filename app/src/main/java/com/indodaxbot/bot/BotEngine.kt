@@ -96,7 +96,7 @@ class BotEngine(
         while (true) {
             try {
                 val cfg = strategyStore.current
-                val tfMs = (Candles.timeframeSeconds(cfg.timeframe) ?: 900L) * 1000L
+                val tfMs = (Candles.timeframeSeconds(cfg.evalTimeframe) ?: 900L) * 1000L
                 val now = clock()
                 val boundary = now / tfMs
                 val changed = boundary != lastBoundary || cfg.key() != lastKey

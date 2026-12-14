@@ -9,6 +9,7 @@ import com.indodaxbot.bot.BotStore
 import com.indodaxbot.bot.LiveStore
 import com.indodaxbot.data.AppDatabase
 import com.indodaxbot.security.CredentialStore
+import com.indodaxbot.strategy.PrefsSignalMemory
 import com.indodaxbot.strategy.SignalService
 import com.indodaxbot.strategy.StrategyStore
 import com.indodaxbot.trading.PaperBroker
@@ -23,7 +24,7 @@ class AppContainer(context: Context) {
     )
     val db = AppDatabase.get(context)
     val strategyStore = StrategyStore(context)
-    val signalService = SignalService(client, db, config = { strategyStore.current })
+    val signalService = SignalService(client, db, config = { strategyStore.current }, memory = PrefsSignalMemory(context))
     val broker = PaperBroker(db, fees = { strategyStore.fees.value })
     val botStore = BotStore(context)
     val engine = BotEngine(client, signalService, broker, strategyStore, db)

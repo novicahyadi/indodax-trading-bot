@@ -60,10 +60,13 @@ import com.indodaxbot.trading.LiveKill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.indodaxbot.security.CredentialStore
+import com.indodaxbot.strategy.BasicTrigger
 import com.indodaxbot.strategy.ExecutionConfig
 import com.indodaxbot.strategy.ExecutionMode
 import com.indodaxbot.strategy.LogicMode
 import com.indodaxbot.strategy.MacdParams
+import com.indodaxbot.strategy.MaType
+import com.indodaxbot.strategy.RsiStrategyConfig
 import com.indodaxbot.strategy.SellTrigger
 import com.indodaxbot.strategy.StrategyConfig
 import com.indodaxbot.strategy.StrategyStore
@@ -234,6 +237,18 @@ private fun TimeframeChips(selected: String, onSelect: (String) -> Unit) {
     }
 }
 
+/** Accordion row of the Indicator Settings card: tap to expand this indicator's settings. */
+@Composable
+private fun IndicatorHeader(title: String, open: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(if (open) "▴" else "▾", style = MaterialTheme.typography.titleLarge)
+    }
+}
+
 private val SellTint = Color(0xFF8E24AA)
 private val BuyTint = Color(0xFF00897B)
 
@@ -302,7 +317,36 @@ private fun StrategyTab(strategyStore: StrategyStore) {
     var enCross by remember(cfg) { mutableStateOf(cfg.enableCrossover) }
     var angle by remember(cfg) { mutableStateOf(fmt(cfg.minCrossoverAngle)) }
     var logic by remember(cfg) { mutableStateOf(cfg.logicMode) }
+    var rsiOs by remember(cfg) { mutableStateOf(fmt(cfg.rsiOversold)) }
+    var rsiOb by remember(cfg) { mutableStateOf(fmt(cfg.rsiOverbought)) }
+    val rs0 = cfg.rsiStrat
+    var rsLogic by remember(cfg) { mutableStateOf(rs0.logicMode) }
+    var groupLogic by remember(cfg) { mutableStateOf(cfg.groupLogic) }
+    var bOn by remember(cfg) { mutableStateOf(rs0.basicOn) }
+    var bTrig by remember(cfg) { mutableStateOf(rs0.basicTrigger) }
+    var dOn by remember(cfg) { mutableStateOf(rs0.divOn) }
+    var dPivot by remember(cfg) { mutableStateOf(rs0.divPivot.toString()) }
+    var dLook by remember(cfg) { mutableStateOf(rs0.divLookback.toString()) }
+    var dDiff by remember(cfg) { mutableStateOf(fmt(rs0.divMinDiff)) }
+    var swOn by remember(cfg) { mutableStateOf(rs0.swingOn) }
+    var swBars by remember(cfg) { mutableStateOf(rs0.swingMaxBars.toString()) }
+    var swPull by remember(cfg) { mutableStateOf(fmt(rs0.swingMinPullback)) }
+    var mOn by remember(cfg) { mutableStateOf(rs0.maOn) }
+    var mShort by remember(cfg) { mutableStateOf(rs0.maShort.toString()) }
+    var mLong by remember(cfg) { mutableStateOf(rs0.maLong.toString()) }
+    var mType by remember(cfg) { mutableStateOf(rs0.maType) }
+    var tOn by remember(cfg) { mutableStateOf(rs0.trendOn) }
+    var tPivot by remember(cfg) { mutableStateOf(rs0.trendPivot.toString()) }
+    var tLook by remember(cfg) { mutableStateOf(rs0.trendLookback.toString()) }
+    var kOn by remember(cfg) { mutableStateOf(rs0.stochOn) }
+    var kLen by remember(cfg) { mutableStateOf(rs0.stochLength.toString()) }
+    var kK by remember(cfg) { mutableStateOf(rs0.stochSmoothK.toString()) }
+    var kD by remember(cfg) { mutableStateOf(rs0.stochSmoothD.toString()) }
+    var kOs by remember(cfg) { mutableStateOf(fmt(rs0.stochOversold)) }
+    var kOb by remember(cfg) { mutableStateOf(fmt(rs0.stochOverbought)) }
     var indicatorOpen by remember { mutableStateOf(true) }
+    /** Accordion: 0 = none, 1 = MACD, 2 = RSI. Opening one closes the other. */
+    var openInd by remember { mutableStateOf(0) }
     var msg by remember { mutableStateOf("") }
 
     TabColumn {
@@ -323,37 +367,46 @@ private fun StrategyTab(strategyStore: StrategyStore) {
             }
             if (indicatorOpen) {
                 HorizontalDivider()
-                Text("1. Customized MACD with Normalization", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IntField("Fast EMA", fast, { fast = it }, Modifier.weight(1f))
-                    IntField("Slow EMA", slow, { slow = it }, Modifier.weight(1f))
-                    IntField("Signal", sig, { sig = it }, Modifier.weight(1f))
+                IndicatorHeader("Customized MACD with Normalization", openInd == 1) { openInd = if (openInd == 1) 0 else 1 }
+                if (openInd == 1) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IntField("Fast EMA", fast, { fast = it }, Modifier.weight(1f))
+                        IntField("Slow EMA", slow, { slow = it }, Modifier.weight(1f))
+                        IntField("Signal", sig, { sig = it }, Modifier.weight(1f))
+                    }
+                    IntField("Normalization lookback (candles)", lookback, { lookback = it }, Modifier.fillMaxWidth())
+                    Text(
+                        "The indicator is scaled to 0-100 over the last N candles, so the zones work for any coin.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text("Apply to price", style = MaterialTheme.typography.labelLarge)
+                    PriceChips(macdPrice) { macdPrice = it }
+                    Text("Timeframe", style = MaterialTheme.typography.labelLarge)
+                    TimeframeChips(tf) { tf = it }
+                    SwitchRow("Show on Dashboard", macdShow) { macdShow = it }
                 }
-                IntField("Normalization lookback (candles)", lookback, { lookback = it }, Modifier.fillMaxWidth())
-                Text(
-                    "The indicator is scaled to 0-100 over the last N candles, so the zones work for any coin.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text("Apply to price", style = MaterialTheme.typography.labelLarge)
-                PriceChips(macdPrice) { macdPrice = it }
-                Text("Timeframe", style = MaterialTheme.typography.labelLarge)
-                TimeframeChips(tf) { tf = it }
-                SwitchRow("Show on Dashboard", macdShow) { macdShow = it }
 
                 HorizontalDivider()
-                Text("2. RSI", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                IntField("Period", rsiPeriod, { rsiPeriod = it }, Modifier.fillMaxWidth())
-                Text("Apply to price", style = MaterialTheme.typography.labelLarge)
-                PriceChips(rsiPrice) { rsiPrice = it }
-                Text("Timeframe", style = MaterialTheme.typography.labelLarge)
-                TimeframeChips(rsiTf) { rsiTf = it }
-                SwitchRow("Show on Dashboard", rsiShow) { rsiShow = it }
-                Text(
-                    "RSI strategies come in the next update; for now the RSI is shown on the Dashboard only.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                IndicatorHeader("RSI", openInd == 2) { openInd = if (openInd == 2) 0 else 2 }
+                if (openInd == 2) {
+                    IntField("Period", rsiPeriod, { rsiPeriod = it }, Modifier.fillMaxWidth())
+                    Text("Level", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DecField("Oversold (below)", rsiOs, { rsiOs = it }, Modifier.weight(1f))
+                        DecField("Overbought (above)", rsiOb, { rsiOb = it }, Modifier.weight(1f))
+                    }
+                    Text(
+                        "Drawn on the Dashboard chart and used by the RSI strategies (default 30 / 70).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text("Apply to price", style = MaterialTheme.typography.labelLarge)
+                    PriceChips(rsiPrice) { rsiPrice = it }
+                    Text("Timeframe", style = MaterialTheme.typography.labelLarge)
+                    TimeframeChips(rsiTf) { rsiTf = it }
+                    SwitchRow("Show on Dashboard", rsiShow) { rsiShow = it }
+                }
             }
         }
 
@@ -449,10 +502,129 @@ private fun StrategyTab(strategyStore: StrategyStore) {
             } else if (!enRev && !enCross) {
                 NoteBox(
                     MaterialTheme.colorScheme.tertiaryContainer,
-                    "Both strategies are OFF: the Dashboard shows the indicator only, with status OFF and no signals."
+                    "Both MACD strategies are OFF (the MACD group gives no signals)."
                 )
             } else {
                 NoteBox(MaterialTheme.colorScheme.primaryContainer, "Only one strategy is on, so it is used alone.")
+            }
+
+            HorizontalDivider()
+            Text("Group: RSI", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Six strategies on the RSI indicator. Switch one on to set its parameters. Each gives a one-time signal on the candle where it happens.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HorizontalDivider()
+            SwitchRow("1. Basic RSI (oversold / overbought)", bOn) { bOn = it }
+            if (bOn) {
+                Text("Trigger", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = bTrig == BasicTrigger.ENTER_ZONE, onClick = { bTrig = BasicTrigger.ENTER_ZONE }, label = { Text("Entering the zone") })
+                    FilterChip(selected = bTrig == BasicTrigger.LEAVE_ZONE, onClick = { bTrig = BasicTrigger.LEAVE_ZONE }, label = { Text("Leaving the zone") })
+                }
+                Text(
+                    "Entering: BUY when RSI drops below the oversold level, SELL when it rises above overbought. Leaving: BUY when RSI climbs back above oversold, SELL when it falls back below overbought.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            HorizontalDivider()
+            SwitchRow("2. RSI Divergence", dOn) { dOn = it }
+            if (dOn) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IntField("Pivot window", dPivot, { dPivot = it }, Modifier.weight(1f))
+                    IntField("Lookback (candles)", dLook, { dLook = it }, Modifier.weight(1f))
+                    DecField("Min RSI diff", dDiff, { dDiff = it }, Modifier.weight(1f))
+                }
+                Text(
+                    "BUY: price makes a lower low while RSI makes a higher low. SELL: price makes a higher high while RSI makes a lower high. A pivot is confirmed after 'pivot window' candles on each side, so the signal comes that many candles after the turning point.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            HorizontalDivider()
+            SwitchRow("3. Swing Rejection", swOn) { swOn = it }
+            if (swOn) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IntField("Max candles", swBars, { swBars = it }, Modifier.weight(1f))
+                    DecField("Min pullback", swPull, { swPull = it }, Modifier.weight(1f))
+                }
+                Text(
+                    "BUY: RSI dips below oversold, climbs back above it, pulls back without re-entering oversold, then breaks above its previous peak. SELL is the mirror. The whole pattern must fit in 'max candles'.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            HorizontalDivider()
+            SwitchRow("4. RSI with Moving Average Crossover", mOn) { mOn = it }
+            if (mOn) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IntField("Short MA", mShort, { mShort = it }, Modifier.weight(1f))
+                    IntField("Long MA", mLong, { mLong = it }, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = mType == MaType.SMA, onClick = { mType = MaType.SMA }, label = { Text("SMA") })
+                    FilterChip(selected = mType == MaType.EMA, onClick = { mType = MaType.EMA }, label = { Text("EMA") })
+                }
+                Text(
+                    "Moving averages of the RSI itself. BUY: short crosses above long while RSI is above oversold. SELL: short crosses below long while RSI is below overbought.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            HorizontalDivider()
+            SwitchRow("5. RSI Trendline", tOn) { tOn = it }
+            if (tOn) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IntField("Pivot window", tPivot, { tPivot = it }, Modifier.weight(1f))
+                    IntField("Lookback (candles)", tLook, { tLook = it }, Modifier.weight(1f))
+                }
+                Text(
+                    "BUY: RSI breaks up through a falling line drawn through its last two peaks. SELL: RSI breaks down through a rising line drawn through its last two troughs.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            HorizontalDivider()
+            SwitchRow("6. Stochastic RSI", kOn) { kOn = it }
+            if (kOn) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IntField("Length", kLen, { kLen = it }, Modifier.weight(1f))
+                    IntField("Smooth K", kK, { kK = it }, Modifier.weight(1f))
+                    IntField("Smooth D", kD, { kD = it }, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DecField("Oversold", kOs, { kOs = it }, Modifier.weight(1f))
+                    DecField("Overbought", kOb, { kOb = it }, Modifier.weight(1f))
+                }
+                Text(
+                    "BUY: %K crosses above %D coming from below the oversold level. SELL: %K crosses below %D coming from above overbought.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            val rsiCount = listOf(bOn, dOn, swOn, mOn, tOn, kOn).count { it }
+            if (rsiCount > 1) {
+                HorizontalDivider()
+                Text("Signal combination (RSI group)", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = rsLogic == LogicMode.AND, onClick = { rsLogic = LogicMode.AND }, label = { Text("AND") })
+                    FilterChip(selected = rsLogic == LogicMode.OR, onClick = { rsLogic = LogicMode.OR }, label = { Text("OR") })
+                }
+                Text(
+                    "AND: all switched-on RSI strategies must give the same signal on the same candle. OR: any one is enough (BUY and SELL together cancel).",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (rsiCount == 0) {
+                NoteBox(MaterialTheme.colorScheme.tertiaryContainer, "No RSI strategy is on: the RSI group gives no signals.")
+            }
+
+            if ((enRev || enCross) && rsiCount > 0) {
+                HorizontalDivider()
+                Text("Signal combination (MACD group + RSI group)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = groupLogic == LogicMode.AND, onClick = { groupLogic = LogicMode.AND }, label = { Text("AND") })
+                    FilterChip(selected = groupLogic == LogicMode.OR, onClick = { groupLogic = LogicMode.OR }, label = { Text("OR") })
+                }
+                Text(
+                    "AND: both groups must agree. A group's signal stays valid for the candle of its own timeframe. OR: either group is enough. Signals are checked when a candle of the smallest timeframe in use closes.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -474,10 +646,31 @@ private fun StrategyTab(strategyStore: StrategyStore) {
                 val sSlope = if (showSellParams) sellSlope.toDoubleOrNull() else cfg.sellMinSlope
                 val ang = if (enCross) angle.toDoubleOrNull() else cfg.minCrossoverAngle
                 val rp = rsiPeriod.toIntOrNull()
+                val r0 = cfg.rsiStrat
+                // Parameters of a switched-off strategy keep their saved values; switched-on ones must be valid.
+                fun i(on: Boolean, t: String, old: Int) = if (on) (t.toIntOrNull() ?: -1) else old
+                fun d(on: Boolean, t: String, old: Double) = if (on) (t.toDoubleOrNull() ?: Double.NaN) else old
+                val rsNew = RsiStrategyConfig(
+                    logicMode = rsLogic,
+                    basicOn = bOn, basicTrigger = bTrig,
+                    divOn = dOn, divPivot = i(dOn, dPivot, r0.divPivot), divLookback = i(dOn, dLook, r0.divLookback), divMinDiff = d(dOn, dDiff, r0.divMinDiff),
+                    swingOn = swOn, swingMaxBars = i(swOn, swBars, r0.swingMaxBars), swingMinPullback = d(swOn, swPull, r0.swingMinPullback),
+                    maOn = mOn, maShort = i(mOn, mShort, r0.maShort), maLong = i(mOn, mLong, r0.maLong), maType = mType,
+                    trendOn = tOn, trendPivot = i(tOn, tPivot, r0.trendPivot), trendLookback = i(tOn, tLook, r0.trendLookback),
+                    stochOn = kOn, stochLength = i(kOn, kLen, r0.stochLength), stochSmoothK = i(kOn, kK, r0.stochSmoothK),
+                    stochSmoothD = i(kOn, kD, r0.stochSmoothD), stochOversold = d(kOn, kOs, r0.stochOversold), stochOverbought = d(kOn, kOb, r0.stochOverbought)
+                )
+                val os = rsiOs.toDoubleOrNull()
+                val ob = rsiOb.toDoubleOrNull()
                 val err = StrategyValidator.validate(f, sl, sg, lb, bMin, bMax, sMin, sMax, bDist, bSlope, sDist, sSlope, sellTrigger, ang, enRev, enCross)
                     ?: StrategyValidator.validateRsi(rp)
+                    ?: StrategyValidator.validateRsiLevels(os, ob)
+                    ?: StrategyValidator.validateRsiStrategies(rsNew)
                 if (err != null) {
                     indicatorOpen = true   // the error may be about a field inside the collapsed card
+                    // Open the indicator the message is about so the field is visible.
+                    if (err.startsWith("RSI period") || err.startsWith("RSI level") || err.startsWith("RSI oversold") || err.startsWith("RSI overbought")) openInd = 2
+                    else if (err.contains("EMA") || err.contains("Signal period") || err.contains("Normalization")) openInd = 1
                     msg = err
                 } else {
                     strategyStore.saveStrategy(
@@ -488,7 +681,8 @@ private fun StrategyTab(strategyStore: StrategyStore) {
                             buyZoneMin = bMin!!, buyZoneMax = bMax!!, sellZoneMin = sMin!!, sellZoneMax = sMax!!,
                             enableReversal = enRev, buyMinDistance = bDist!!, buyMinSlope = bSlope!!,
                             sellTrigger = sellTrigger, sellMinDistance = sDist!!, sellMinSlope = sSlope!!,
-                            enableCrossover = enCross, minCrossoverAngle = ang!!, logicMode = logic
+                            enableCrossover = enCross, minCrossoverAngle = ang!!, logicMode = logic,
+                            rsiOversold = os!!, rsiOverbought = ob!!, rsiStrat = rsNew, groupLogic = groupLogic
                         )
                     )
                     msg = "Saved and applied to the Dashboard."
@@ -954,25 +1148,40 @@ private fun BacktestTab(client: IndodaxClient, strategyStore: StrategyStore) {
                     when {
                         n == null || n < 100 || n > 5000 -> msg = "Candles must be from 100 to 5000"
                         init == null || init < 100_000L -> msg = "Start balance must be at least Rp100000"
-                        !cfg.anyEnabled -> msg = "Both strategies are OFF in Settings > Strategy"
+                        !cfg.anySignal -> msg = "All strategies are OFF in Settings > Strategy"
                         else -> {
                             busy = true; result = null; msg = "Loading candles..."
                             scope.launch {
-                                when (val r = client.candles("BTCIDR", cfg.timeframe, n)) {
-                                    is ApiResult.Failure -> msg = "Failed (${r.kind}): ${r.message}"
-                                    is ApiResult.Success -> {
-                                        val tfSec = Candles.timeframeSeconds(cfg.timeframe) ?: 900L
-                                        val nowSec = System.currentTimeMillis() / 1000
-                                        val closed = r.value.filter { it.timeSec + tfSec <= nowSec }   // drop the forming candle
-                                        if (closed.size < cfg.requiredCandles + 10) {
-                                            msg = "Only ${closed.size} closed candles came back; need at least ${cfg.requiredCandles + 10}."
-                                        } else {
-                                            val res = withContext(Dispatchers.Default) {
-                                                Backtest.run(closed, cfg, strategyStore.execution.value, strategyStore.fees.value, init)
-                                            }
-                                            result = res
-                                            msg = "Loaded ${closed.size} closed candles (${cfg.timeframe}), tested ${res.candles}."
+                                val nowSec = System.currentTimeMillis() / 1000
+                                suspend fun load(tf: String): List<com.indodaxbot.api.Candle>? {
+                                    val sec = Candles.timeframeSeconds(tf) ?: return null
+                                    return when (val r = client.candles("BTCIDR", tf, n)) {
+                                        is ApiResult.Failure -> { msg = "Failed (${r.kind}): ${r.message}"; null }
+                                        is ApiResult.Success -> r.value.filter { it.timeSec + sec <= nowSec }   // drop the forming candle
+                                    }
+                                }
+                                val evalTf = cfg.evalTimeframe
+                                val base = load(evalTf)
+                                val macd = if (base == null || !cfg.anyEnabled) null
+                                else if (cfg.timeframe == evalTf) base else load(cfg.timeframe)
+                                val rsi = if (base == null || !cfg.rsiGroupOn) null
+                                else if (cfg.rsiTimeframe == evalTf) base else load(cfg.rsiTimeframe)
+                                val bad = base == null || (cfg.anyEnabled && macd == null) || (cfg.rsiGroupOn && rsi == null)
+                                if (!bad && base != null) {
+                                    val need = if (cfg.anyEnabled) cfg.requiredCandles + 10 else cfg.rsiPeriod + cfg.rsiStrat.lookbackNeeded + 10
+                                    if (base.size < 10 || (macd != null && macd.size < cfg.requiredCandles + 10) ||
+                                        (rsi != null && rsi.size < cfg.rsiPeriod + cfg.rsiStrat.lookbackNeeded + 10)
+                                    ) {
+                                        msg = "Not enough closed candles came back (need at least $need per indicator)."
+                                    } else {
+                                        val res = withContext(Dispatchers.Default) {
+                                            Backtest.run(
+                                                base, cfg, strategyStore.execution.value, strategyStore.fees.value, init,
+                                                macdCandles = macd, rsiCandles = rsi ?: emptyList()
+                                            )
                                         }
+                                        result = res
+                                        msg = "Loaded ${base.size} closed candles ($evalTf), tested ${res.candles}."
                                     }
                                 }
                                 busy = false
